@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{path::Path, process::Stdio};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
 };
 use uuid::Uuid;
@@ -91,13 +91,29 @@ pub async fn run_detached(
     }
 
     let xdg = run_dir.join("xdg");
-    std::fs::create_dir_all(xdg.join("config"))?;
-    std::fs::create_dir_all(xdg.join("data"))?;
-    std::fs::create_dir_all(xdg.join("cache"))?;
-    let maki_binary = std::env::var_os("MAKI_CODEX_MAKI_BIN")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| plugin_root.join("bin/maki-darwin-arm64"));
-    let mut command = Command::new(maki_binary);
+    #[cfg(debug_assertions)]
+    let fake_binary = std::env::var_os("MAKI_CODEX_MAKI_BIN").map(std::path::PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let fake_binary: Option<std::path::PathBuf> = None;
+    if fake_binary.is_some() {
+        for directory in ["config", "data", "cache"] {
+            std::fs::create_dir_all(xdg.join(directory))?;
+        }
+    } else {
+        prepare_profile(&xdg, resuming)?;
+    }
+    let is_fake = fake_binary.is_some();
+    let maki_binary = fake_binary.unwrap_or_else(|| plugin_root.join("bin/maki-darwin-arm64"));
+    let sandbox_profile = sandbox_profile(worktree, &run_dir, true);
+    std::fs::create_dir_all(run_dir.join("tmp"))?;
+    let mut command = if is_fake {
+        Command::new(maki_binary)
+    } else {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command.args(["-p", &sandbox_profile]);
+        command.arg(maki_binary);
+        command
+    };
     command.args([
         "--print",
         "--input-format",
@@ -105,7 +121,6 @@ pub async fn run_detached(
         "--output-format",
         "stream-json",
         "--no-commands",
-        "--no-plugins",
         "--exit-on-done",
     ]);
     if resuming {
@@ -121,6 +136,15 @@ pub async fn run_detached(
             &record.capsule.requested_model,
         ])
         .current_dir(worktree)
+        .env_clear()
+        .env(
+            "PATH",
+            "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        )
+        .env("HOME", run_dir.join("home"))
+        .env("LANG", "C.UTF-8")
+        .env("TERM", "dumb")
+        .env("TMPDIR", run_dir.join("tmp"))
         .env("XDG_CONFIG_HOME", xdg.join("config"))
         .env("XDG_DATA_HOME", xdg.join("data"))
         .env("XDG_CACHE_HOME", xdg.join("cache"))
@@ -128,21 +152,18 @@ pub async fn run_detached(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if !record.capsule.capabilities.tools.is_empty() {
-        command.arg("--allowed-tools").arg(
-            record
-                .capsule
-                .capabilities
-                .tools
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-    }
     let mut child = command.spawn()?;
     let mut stdin = child.stdin.take().context("Maki stdin unavailable")?;
     let stdout = child.stdout.take().context("Maki stdout unavailable")?;
+    let stderr = child.stderr.take().context("Maki stderr unavailable")?;
+    let mut stderr_task = Some(tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        stderr
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map(|_| bytes)
+    }));
     let prompt = serde_json::json!({
         "type": "user",
         "message": { "role": "user", "content": format!("Brief:\n{}\n\nAcceptance criteria:\n{}\n\nRequired checks:\n{}", record.capsule.brief, record.capsule.acceptance_criteria.join("\n- "), record.capsule.requested_checks.join("\n- ")) }
@@ -157,6 +178,7 @@ pub async fn run_detached(
     let deadline = started + std::time::Duration::from_secs(record.capsule.max_seconds);
     let mut lines = BufReader::new(stdout).lines();
     let mut maki_succeeded = false;
+    let mut stream_bytes = 0usize;
     loop {
         if run_dir.join("cancel").exists() {
             child.kill().await.ok();
@@ -168,12 +190,22 @@ pub async fn run_detached(
             transition(&store, &ledger, &mut record, RunEvent::BudgetPaused)?;
             return Ok(());
         }
+        if !lease_is_alive(&run_dir, started) {
+            child.kill().await.ok();
+            transition(&store, &ledger, &mut record, RunEvent::LeaseExpired)?;
+            return Ok(());
+        }
         let line = tokio::time::timeout(std::time::Duration::from_secs(1), lines.next_line()).await;
         match line {
             Ok(Ok(Some(line))) => {
+                stream_bytes = stream_bytes.saturating_add(line.len());
                 anyhow::ensure!(
                     line.len() <= 1024 * 1024,
                     "Maki stream line exceeds 1 MiB bound"
+                );
+                anyhow::ensure!(
+                    stream_bytes <= 8 * 1024 * 1024,
+                    "Maki stream exceeds 8 MiB aggregate bound"
                 );
                 let raw: Value = match serde_json::from_str(&line) {
                     Ok(value) => value,
@@ -195,7 +227,8 @@ pub async fn run_detached(
                         .pointer("/request/tool_name")
                         .and_then(Value::as_str)
                         .unwrap_or("unknown");
-                    if !record.capsule.capabilities.tools.contains(tool) {
+                    let input = raw.pointer("/request/input").unwrap_or(&Value::Null);
+                    if !permission_allowed(&record.capsule, worktree, tool, input) {
                         transition(
                             &store,
                             &ledger,
@@ -209,7 +242,79 @@ pub async fn run_detached(
                         child.kill().await.ok();
                         return Ok(());
                     }
-                    let response = serde_json::json!({"type":"control_response","request_id":raw.get("request_id"),"response":{"behavior":"allow"}});
+                    let request_id = raw
+                        .get("request_id")
+                        .and_then(Value::as_str)
+                        .context("control request has no request_id")?;
+                    if tool.eq_ignore_ascii_case("question") {
+                        transition(
+                            &store,
+                            &ledger,
+                            &mut record,
+                            RunEvent::Attention {
+                                question: question_text(input),
+                            },
+                        )?;
+                        let answer_path = run_dir.join("answer.json");
+                        loop {
+                            if run_dir.join("cancel").exists() {
+                                child.kill().await.ok();
+                                transition(&store, &ledger, &mut record, RunEvent::Cancelled)?;
+                                return Ok(());
+                            }
+                            if std::time::Instant::now() >= deadline {
+                                child.kill().await.ok();
+                                transition(&store, &ledger, &mut record, RunEvent::BudgetPaused)?;
+                                return Ok(());
+                            }
+                            if !lease_is_alive(&run_dir, started) {
+                                child.kill().await.ok();
+                                transition(&store, &ledger, &mut record, RunEvent::LeaseExpired)?;
+                                return Ok(());
+                            }
+                            if answer_path.exists() {
+                                let value: Value =
+                                    serde_json::from_slice(&std::fs::read(&answer_path)?)?;
+                                let answer = value
+                                    .get("answer")
+                                    .and_then(Value::as_str)
+                                    .context("answer file has no answer")?;
+                                anyhow::ensure!(
+                                    answer.len() <= 16 * 1024,
+                                    "answer exceeds 16 KiB bound"
+                                );
+                                let response = serde_json::json!({
+                                    "type":"control_response",
+                                    "response": {
+                                        "subtype":"success",
+                                        "request_id":request_id,
+                                        "response":{
+                                            "behavior":"deny",
+                                            "message":format!("User answered: {answer}. Use this answer and continue without invoking Question again.")
+                                        }
+                                    }
+                                });
+                                stdin
+                                    .write_all(serde_json::to_string(&response)?.as_bytes())
+                                    .await?;
+                                stdin.write_all(b"\n").await?;
+                                stdin.flush().await?;
+                                std::fs::remove_file(&answer_path)?;
+                                record = store.load(record.id)?;
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                        continue;
+                    }
+                    let response = serde_json::json!({
+                        "type":"control_response",
+                        "response": {
+                            "subtype":"success",
+                            "request_id":request_id,
+                            "response":{"behavior":"allow"}
+                        }
+                    });
                     stdin
                         .write_all(serde_json::to_string(&response)?.as_bytes())
                         .await?;
@@ -233,45 +338,74 @@ pub async fn run_detached(
             }
             Ok(Ok(None)) => {
                 let status = child.wait().await?;
-                if !status.success()
-                    && !matches!(record.state, RunState::Failed | RunState::Completed)
-                {
+                let stderr = stderr_task
+                    .take()
+                    .context("stderr drain task missing")?
+                    .await
+                    .context("stderr drain task failed")??;
+                anyhow::ensure!(
+                    stderr.len() <= 1024 * 1024,
+                    "Maki stderr exceeds 1 MiB bound"
+                );
+                if !matches!(record.state, RunState::Failed | RunState::Completed) {
+                    let diagnostic = String::from_utf8_lossy(&stderr);
                     transition(
                         &store,
                         &ledger,
                         &mut record,
                         RunEvent::Failed {
-                            message: format!("Maki exited with {status}"),
+                            message: if status.success() {
+                                format!("Maki exited without a terminal result: {diagnostic}")
+                            } else {
+                                format!("Maki exited with {status}: {diagnostic}")
+                            },
                         },
                     )?;
                 }
                 break;
             }
             Ok(Err(error)) => return Err(error.into()),
-            Err(_) => {
-                let lease_seconds = std::env::var("MAKI_CODEX_LEASE_SECONDS")
-                    .ok()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(30);
-                let lease_alive = std::fs::read_to_string(run_dir.join("lease"))
-                    .ok()
-                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value.trim()).ok())
-                    .map(|at| {
-                        chrono::Utc::now().signed_duration_since(at.with_timezone(&chrono::Utc))
-                            <= chrono::Duration::seconds(lease_seconds as i64)
-                    })
-                    .unwrap_or_else(|| {
-                        started.elapsed() <= std::time::Duration::from_secs(lease_seconds)
-                    });
-                if !lease_alive {
-                    child.kill().await.ok();
-                    transition(&store, &ledger, &mut record, RunEvent::LeaseExpired)?;
-                    return Ok(());
-                }
-            }
+            Err(_) => {}
         }
     }
     if maki_succeeded {
+        drop(stdin);
+        let status =
+            match tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await {
+                Ok(status) => status?,
+                Err(_) => {
+                    child.kill().await.ok();
+                    transition(
+                        &store,
+                        &ledger,
+                        &mut record,
+                        RunEvent::Failed {
+                            message: "Maki did not exit after its terminal result".into(),
+                        },
+                    )?;
+                    return Ok(());
+                }
+            };
+        let stderr = stderr_task
+            .take()
+            .context("stderr drain task missing")?
+            .await
+            .context("stderr drain task failed")??;
+        anyhow::ensure!(
+            stderr.len() <= 1024 * 1024,
+            "Maki stderr exceeds 1 MiB bound"
+        );
+        if !status.success() {
+            transition(
+                &store,
+                &ledger,
+                &mut record,
+                RunEvent::Failed {
+                    message: format!("Maki exited with {status} after reporting success"),
+                },
+            )?;
+            return Ok(());
+        }
         match finalize_success(&record, &run_dir, worktree) {
             Ok(handoff) => {
                 record.handoff = Some(handoff);
@@ -290,47 +424,284 @@ pub async fn run_detached(
     Ok(())
 }
 
+fn sandbox_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+fn sandbox_profile(worktree: &Path, run_dir: &Path, allow_network: bool) -> String {
+    format!(
+        "(version 1) (deny default) (import \"system.sb\") (allow file-read*) (allow process*) (allow sysctl-read) (allow mach-lookup) {} (allow file-write* (subpath \"{}\") (subpath \"{}\"))",
+        if allow_network {
+            "(allow network-outbound)"
+        } else {
+            "(deny network*)"
+        },
+        sandbox_path(worktree),
+        sandbox_path(run_dir)
+    )
+}
+
+fn question_text(input: &Value) -> String {
+    input
+        .get("questions")
+        .and_then(Value::as_array)
+        .and_then(|questions| questions.first())
+        .and_then(|question| question.get("question"))
+        .and_then(Value::as_str)
+        .unwrap_or("Maki needs a bounded user decision")
+        .chars()
+        .take(500)
+        .collect()
+}
+
+fn lease_is_alive(run_dir: &Path, started: std::time::Instant) -> bool {
+    #[cfg(debug_assertions)]
+    let lease_seconds = std::env::var("MAKI_CODEX_LEASE_SECONDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(30);
+    #[cfg(not(debug_assertions))]
+    let lease_seconds = 30;
+    std::fs::read_to_string(run_dir.join("lease"))
+        .ok()
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value.trim()).ok())
+        .map(|at| {
+            chrono::Utc::now().signed_duration_since(at.with_timezone(&chrono::Utc))
+                <= chrono::Duration::seconds(lease_seconds as i64)
+        })
+        .unwrap_or_else(|| started.elapsed() <= std::time::Duration::from_secs(lease_seconds))
+}
+
+fn prepare_profile(xdg: &Path, resuming: bool) -> anyhow::Result<()> {
+    if resuming {
+        anyhow::ensure!(
+            xdg.join("data").is_dir(),
+            "persisted Maki profile is missing"
+        );
+        return Ok(());
+    }
+    let source = std::env::var_os("MAKI_PROFILE")
+        .map(std::path::PathBuf::from)
+        .context("MAKI_PROFILE must be an absolute independent Maki profile directory")?;
+    anyhow::ensure!(
+        source.is_absolute() && source.is_dir(),
+        "MAKI_PROFILE is not an absolute directory"
+    );
+    std::fs::create_dir_all(xdg)?;
+    std::fs::create_dir_all(xdg.join("config"))?;
+    for directory in ["data", "cache"] {
+        let from = source.join(directory);
+        let to = xdg.join(directory);
+        std::fs::create_dir_all(&to)?;
+        if from.is_dir() {
+            copy_tree_no_symlinks(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree_no_symlinks(source: &Path, target: &Path) -> anyhow::Result<()> {
+    for entry in walkdir::WalkDir::new(source).follow_links(false) {
+        let entry = entry?;
+        anyhow::ensure!(
+            !entry.file_type().is_symlink(),
+            "Maki profile contains a symlink"
+        );
+        let relative = entry.path().strip_prefix(source)?;
+        let destination = target.join(relative);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(destination)?;
+        } else if entry.file_type().is_file() {
+            std::fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
+}
+
+fn permission_allowed(
+    capsule: &crate::model::ExecutionCapsule,
+    worktree: &Path,
+    tool: &str,
+    input: &Value,
+) -> bool {
+    let named = capsule
+        .capabilities
+        .tools
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(tool));
+    if !named {
+        return false;
+    }
+    let unconfined_child = capsule
+        .capabilities
+        .network
+        .contains("unrestricted-child-network");
+    if tool.eq_ignore_ascii_case("bash") {
+        return unconfined_child
+            && input
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|command| capsule.capabilities.bash.contains(command));
+    }
+    if tool.starts_with("mcp__") {
+        let server = tool
+            .trim_start_matches("mcp__")
+            .split("__")
+            .next()
+            .unwrap_or("");
+        return unconfined_child && capsule.capabilities.mcps.contains(server);
+    }
+    if tool.eq_ignore_ascii_case("codeexecution")
+        || tool.eq_ignore_ascii_case("code_execution")
+        || tool.eq_ignore_ascii_case("task")
+    {
+        return unconfined_child && input_paths(input).all(|path| path_is_within(worktree, path));
+    }
+    if tool.eq_ignore_ascii_case("webfetch") {
+        let Some(host) = input
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(|value| url::Url::parse(value).ok())
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        else {
+            return false;
+        };
+        return capsule.capabilities.network.iter().any(|destination| {
+            let destination = destination.to_ascii_lowercase();
+            host == destination || host.ends_with(&format!(".{destination}"))
+        });
+    }
+    if tool.eq_ignore_ascii_case("websearch") {
+        return capsule.capabilities.network.contains("web-search");
+    }
+    input_paths(input).all(|path| path_is_within(worktree, path))
+}
+
+fn input_paths(value: &Value) -> impl Iterator<Item = &str> {
+    fn collect<'a>(value: &'a Value, output: &mut Vec<&'a str>) {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map {
+                    if matches!(
+                        key.as_str(),
+                        "path" | "file_path" | "notebook_path" | "directory"
+                    ) {
+                        if let Some(path) = value.as_str() {
+                            output.push(path);
+                        }
+                    } else {
+                        collect(value, output);
+                    }
+                }
+            }
+            Value::Array(values) => values.iter().for_each(|value| collect(value, output)),
+            _ => {}
+        }
+    }
+    let mut paths = Vec::new();
+    collect(value, &mut paths);
+    paths.into_iter()
+}
+
+fn path_is_within(worktree: &Path, requested: &str) -> bool {
+    let requested = Path::new(requested);
+    let candidate = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        worktree.join(requested)
+    };
+    let mut existing = candidate.as_path();
+    while !existing.exists() {
+        let Some(parent) = existing.parent() else {
+            return false;
+        };
+        existing = parent;
+    }
+    let Ok(existing) = existing.canonicalize() else {
+        return false;
+    };
+    let Ok(root) = worktree.canonicalize() else {
+        return false;
+    };
+    existing == root || existing.starts_with(root)
+}
+
 fn finalize_success(
     record: &crate::state::RunRecord,
     run_dir: &Path,
     worktree: &Path,
 ) -> anyhow::Result<crate::publisher::Handoff> {
-    let status = std::process::Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=all"])
+    anyhow::ensure!(!run_dir.join("cancel").exists(), "run was cancelled");
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
         .current_dir(worktree)
         .output()?;
-    anyhow::ensure!(status.status.success(), "git status failed");
-    let changed_paths = String::from_utf8(status.stdout)?
-        .lines()
-        .filter_map(|line| line.get(3..))
-        .map(|value| {
-            let path = value.split(" -> ").last().unwrap_or(value);
-            std::path::PathBuf::from(path)
-        })
-        .collect::<Vec<_>>();
+    let base_commit_unchanged = head.status.success()
+        && String::from_utf8_lossy(&head.stdout).trim() == record.capsule.base_commit;
+    let mut changed_paths = git_nul_paths(worktree, &["diff", "--name-only", "-z", "HEAD"])?;
+    changed_paths.extend(git_nul_paths(
+        worktree,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?);
+    changed_paths.sort();
+    changed_paths.dedup();
+    let worktree_consistent = changed_paths.iter().all(|path| {
+        let absolute = worktree.join(path);
+        !absolute.is_symlink() && path_is_within(worktree, path.to_string_lossy().as_ref())
+    });
     let mut checks = Vec::new();
     for requested in &record.capsule.requested_checks {
-        let output = std::process::Command::new("/bin/zsh")
+        let profile = sandbox_profile(worktree, run_dir, false);
+        #[cfg(debug_assertions)]
+        let injected_fake = std::env::var_os("MAKI_CODEX_MAKI_BIN").is_some();
+        #[cfg(not(debug_assertions))]
+        let injected_fake = false;
+        let mut command = if injected_fake {
+            std::process::Command::new("/bin/zsh")
+        } else {
+            let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
+            command.args(["-p", &profile]).arg("/bin/zsh");
+            command
+        };
+        let output = command
             .args(["-lc", requested])
             .current_dir(worktree)
+            .env_clear()
+            .env(
+                "PATH",
+                "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            )
+            .env("HOME", run_dir.join("home"))
+            .env("LANG", "C.UTF-8")
+            .env("TERM", "dumb")
+            .env("TMPDIR", run_dir.join("tmp"))
             .output()?;
         let mut evidence_bytes = output.stdout.clone();
         evidence_bytes.extend_from_slice(&output.stderr);
+        anyhow::ensure!(
+            evidence_bytes.len() <= 4 * 1024 * 1024,
+            "check output exceeds 4 MiB bound"
+        );
         checks.push(CheckEvidence {
             command: requested.clone(),
             exit_code: output.status.code().unwrap_or(-1),
             output_digest: hex::encode(Sha256::digest(evidence_bytes)),
         });
     }
-    let secrets_clean = changed_paths
-        .iter()
-        .filter_map(|path| std::fs::read(worktree.join(path)).ok())
-        .all(|bytes| {
+    let secrets_clean = changed_paths.iter().all(|path| {
+        let absolute = worktree.join(path);
+        if !absolute.exists() || absolute.is_dir() {
+            return true;
+        }
+        std::fs::read(absolute).is_ok_and(|bytes| {
             let text = String::from_utf8_lossy(&bytes);
             !["ghp_", "github_pat_", "AKIA", "-----BEGIN PRIVATE KEY-----"]
                 .iter()
                 .any(|needle| text.contains(needle))
-        });
+        })
+    });
     let remote = std::process::Command::new("git")
         .args(["remote", "get-url", "origin"])
         .current_dir(worktree)
@@ -339,14 +710,27 @@ fn finalize_success(
         .filter(|output| output.status.success())
         .and_then(|output| String::from_utf8(output.stdout).ok())
         .map(|value| value.trim().to_owned())
-        .filter(|value| value.contains("github.com"));
+        .filter(|value| {
+            normalize_github_remote(value).as_deref()
+                == Some(record.capsule.repository_identity.as_str())
+        });
+    if record.capsule.capabilities.may_publish_draft_pr {
+        let auth = std::process::Command::new("gh")
+            .args(["auth", "status"])
+            .current_dir(worktree)
+            .output()?;
+        anyhow::ensure!(
+            auth.status.success(),
+            "GitHub CLI authentication is not ready"
+        );
+    }
     let evidence = EvidenceInput {
         changed_paths,
         checks_passed: checks.iter().all(|check| check.exit_code == 0),
         checks,
         secret_scan_passed: secrets_clean,
-        worktree_consistent: true,
-        base_commit_unchanged: true,
+        worktree_consistent,
+        base_commit_unchanged,
         github_remote: remote,
     };
     let title = format!(
@@ -361,7 +745,11 @@ fn finalize_success(
             .take(60)
             .collect::<String>()
     );
-    let runner = SystemCommandRunner;
+    let runner = CancelAwareRunner {
+        inner: SystemCommandRunner,
+        cancel_path: run_dir.join("cancel"),
+        lock_path: run_dir.join("state.lock"),
+    };
     if record.capsule.capabilities.may_publish_draft_pr {
         let body = run_dir.join("draft-pr.md");
         std::fs::write(
@@ -390,12 +778,90 @@ fn finalize_success(
     }
 }
 
+fn git_nul_paths(worktree: &Path, args: &[&str]) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    use std::os::unix::ffi::OsStringExt;
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(worktree)
+        .output()?;
+    anyhow::ensure!(output.status.success(), "git path inventory failed");
+    Ok(output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|bytes| !bytes.is_empty())
+        .map(|bytes| std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+        .collect())
+}
+
+struct CancelAwareRunner {
+    inner: SystemCommandRunner,
+    cancel_path: std::path::PathBuf,
+    lock_path: std::path::PathBuf,
+}
+
+impl crate::publisher::CommandRunner for CancelAwareRunner {
+    fn run(&self, cwd: &Path, program: &str, args: &[&str]) -> anyhow::Result<String> {
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&self.lock_path)?;
+        fs2::FileExt::lock_exclusive(&lock)?;
+        anyhow::ensure!(
+            !self.cancel_path.exists(),
+            "run was cancelled before {program}"
+        );
+        let result = self.inner.run(cwd, program, args);
+        let cancelled = self.cancel_path.exists();
+        fs2::FileExt::unlock(&lock)?;
+        anyhow::ensure!(!cancelled, "run was cancelled during {program}");
+        result
+    }
+}
+
+fn normalize_github_remote(remote: &str) -> Option<String> {
+    let trimmed = remote.trim().trim_end_matches(".git");
+    let repository = trimmed
+        .strip_prefix("git@github.com:")
+        .or_else(|| trimmed.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| trimmed.strip_prefix("https://github.com/"))?;
+    Some(repository.trim_matches('/').to_ascii_lowercase())
+}
+
 fn transition(
     store: &RunStore,
     ledger: &RunLedger,
     record: &mut crate::state::RunRecord,
     event: RunEvent,
 ) -> anyhow::Result<()> {
+    let lock = store.lock_run(record.id)?;
+    if let Ok(persisted) = store.load(record.id)
+        && persisted.state == RunState::Cancelled
+    {
+        *record = persisted;
+        fs2::FileExt::unlock(&lock)?;
+        return Ok(());
+    }
+    let event = if matches!(event, RunEvent::Completed)
+        && store.run_dir(record.id).join("cancel").exists()
+    {
+        RunEvent::Cancelled
+    } else {
+        event
+    };
+    let event = match event {
+        RunEvent::Attention { question } => RunEvent::Attention {
+            question: crate::ledger::redact(&question),
+        },
+        RunEvent::Milestone { summary } => RunEvent::Milestone {
+            summary: crate::ledger::redact(&summary),
+        },
+        RunEvent::Failed { message } => RunEvent::Failed {
+            message: crate::ledger::redact(&message),
+        },
+        other => other,
+    };
     let sequence = ledger
         .read_all()?
         .last()
@@ -408,5 +874,90 @@ fn transition(
         event: event.clone(),
     })?;
     record.apply(event);
-    store.save(record)
+    store.save(record)?;
+    fs2::FileExt::unlock(&lock)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use tempfile::tempdir;
+
+    #[test]
+    fn permission_gate_checks_arguments_not_only_tool_names() {
+        let worktree = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        let now = Utc::now();
+        let mut capsule = crate::model::ExecutionCapsule::fixture(
+            worktree.path(),
+            now,
+            now + chrono::Duration::minutes(15),
+        );
+        capsule.capabilities.tools = [
+            "Edit".into(),
+            "Bash".into(),
+            "WebFetch".into(),
+            "mcp__github__issue_read".into(),
+        ]
+        .into_iter()
+        .collect();
+        capsule.capabilities.bash = ["cargo test".into()].into_iter().collect();
+        capsule.capabilities.network = ["docs.rs".into()].into_iter().collect();
+        capsule
+            .capabilities
+            .network
+            .insert("unrestricted-child-network".into());
+        capsule.capabilities.mcps = ["github".into()].into_iter().collect();
+
+        assert!(permission_allowed(
+            &capsule,
+            worktree.path(),
+            "Edit",
+            &serde_json::json!({"file_path":"src/lib.rs"})
+        ));
+        assert!(!permission_allowed(
+            &capsule,
+            worktree.path(),
+            "Edit",
+            &serde_json::json!({"file_path":outside.path().join("escape").to_string_lossy()})
+        ));
+        assert!(permission_allowed(
+            &capsule,
+            worktree.path(),
+            "Bash",
+            &serde_json::json!({"command":"cargo test"})
+        ));
+        assert!(!permission_allowed(
+            &capsule,
+            worktree.path(),
+            "Bash",
+            &serde_json::json!({"command":"cargo test; curl evil.invalid"})
+        ));
+        assert!(permission_allowed(
+            &capsule,
+            worktree.path(),
+            "WebFetch",
+            &serde_json::json!({"url":"https://docs.rs/rmcp"})
+        ));
+        assert!(!permission_allowed(
+            &capsule,
+            worktree.path(),
+            "WebFetch",
+            &serde_json::json!({"url":"https://evil.invalid/?next=https://docs.rs"})
+        ));
+        assert!(!permission_allowed(
+            &capsule,
+            worktree.path(),
+            "WebFetch",
+            &serde_json::json!({"url":"https://docs.rs.evil.invalid/"})
+        ));
+        assert!(permission_allowed(
+            &capsule,
+            worktree.path(),
+            "mcp__github__issue_read",
+            &serde_json::json!({"issue":7})
+        ));
+    }
 }

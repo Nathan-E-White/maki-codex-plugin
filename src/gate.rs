@@ -109,35 +109,64 @@ pub fn validate_delegation(
         "requested model is not enrolled or ready"
     );
     capsule.validate_capability_subset(&policy.capability_ceiling)?;
+    validate_child_network_authority(&capsule.capabilities)?;
+    Ok(())
+}
+
+pub fn validate_child_network_authority(capabilities: &CapabilitySet) -> anyhow::Result<()> {
+    let needs_unrestricted = !capabilities.bash.is_empty()
+        || !capabilities.mcps.is_empty()
+        || capabilities.tools.iter().any(|tool| {
+            tool.eq_ignore_ascii_case("bash")
+                || tool.eq_ignore_ascii_case("codeexecution")
+                || tool.eq_ignore_ascii_case("code_execution")
+                || tool.eq_ignore_ascii_case("task")
+                || tool.starts_with("mcp__")
+        });
+    anyhow::ensure!(
+        !needs_unrestricted || capabilities.network.contains("unrestricted-child-network"),
+        "Bash, code execution, task, and MCP subprocesses require explicit unrestricted-child-network authority"
+    );
     Ok(())
 }
 
 pub fn digest_repository_maki(root: &Path) -> anyhow::Result<Option<String>> {
-    let config = root.join(".maki");
-    if !config.exists() {
+    let maki = root.join(".maki");
+    let mcp = root.join(".mcp.json");
+    if !maki.exists() && !mcp.exists() {
         return Ok(None);
     }
     let mut hasher = Sha256::new();
-    let mut entries = WalkDir::new(&config)
-        .follow_links(false)
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path().to_path_buf());
-    for entry in entries {
-        anyhow::ensure!(
-            !entry.file_type().is_symlink(),
-            "repository .maki contains a symlink"
-        );
-        if entry.file_type().is_file() {
-            hasher.update(
-                entry
-                    .path()
-                    .strip_prefix(root)?
-                    .to_string_lossy()
-                    .as_bytes(),
+    if maki.exists() {
+        let mut entries = WalkDir::new(&maki)
+            .follow_links(false)
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|entry| entry.path().to_path_buf());
+        for entry in entries {
+            anyhow::ensure!(
+                !entry.file_type().is_symlink(),
+                "repository .maki contains a symlink"
             );
-            hasher.update(std::fs::read(entry.path())?);
+            if entry.file_type().is_file() {
+                hasher.update(
+                    entry
+                        .path()
+                        .strip_prefix(root)?
+                        .to_string_lossy()
+                        .as_bytes(),
+                );
+                hasher.update(std::fs::read(entry.path())?);
+            }
         }
+    }
+    if mcp.exists() {
+        anyhow::ensure!(
+            !mcp.symlink_metadata()?.file_type().is_symlink(),
+            ".mcp.json is a symlink"
+        );
+        hasher.update(b".mcp.json");
+        hasher.update(std::fs::read(mcp)?);
     }
     Ok(Some(hex::encode(hasher.finalize())))
 }
@@ -146,6 +175,61 @@ pub fn audit_repository_maki(root: &Path, allowed_digest: Option<&str>) -> anyho
     anyhow::ensure!(
         digest_repository_maki(root)?.as_deref() == allowed_digest,
         "repository .maki configuration changed or broadens authority"
+    );
+    Ok(())
+}
+
+pub fn audit_repository_authority(
+    root: &Path,
+    allowed_skills: &BTreeSet<String>,
+    allowed_mcps: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let maki = root.join(".maki");
+    if maki.exists() {
+        for entry in WalkDir::new(&maki).follow_links(false) {
+            let entry = entry?;
+            anyhow::ensure!(
+                !entry.file_type().is_symlink(),
+                "repository .maki contains a symlink"
+            );
+            if entry.path() == maki {
+                continue;
+            }
+            let relative = entry.path().strip_prefix(&maki)?;
+            if entry.file_type().is_dir() && relative == Path::new("skills") {
+                continue;
+            }
+            let mut parts = relative.components();
+            let section = parts.next().and_then(|part| part.as_os_str().to_str());
+            let skill = parts.next().and_then(|part| part.as_os_str().to_str());
+            anyhow::ensure!(
+                section == Some("skills")
+                    && skill.is_some_and(|name| allowed_skills.contains(name)),
+                "repository .maki entry is not an explicitly enrolled skill: {}",
+                relative.display()
+            );
+        }
+    }
+    let mcp = root.join(".mcp.json");
+    let configured = if mcp.exists() {
+        anyhow::ensure!(
+            !mcp.symlink_metadata()?.file_type().is_symlink(),
+            ".mcp.json is a symlink"
+        );
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(mcp)?)?;
+        value
+            .get("mcpServers")
+            .and_then(serde_json::Value::as_object)
+            .context(".mcp.json must contain an mcpServers object")?
+            .keys()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    anyhow::ensure!(
+        configured.is_subset(allowed_mcps),
+        "repository MCP configuration exceeds the enrolled allowlist"
     );
     Ok(())
 }

@@ -2,7 +2,7 @@ use chrono::{Duration, Utc};
 use maki_codex::{
     capsule::{CapsuleCodec, ReplayGuard},
     evidence::{EvidenceGate, EvidenceInput},
-    gate::canonical_project_root,
+    gate::{canonical_project_root, validate_child_network_authority},
     model::{CapabilitySet, ExecutionCapsule, RunEvent, RunState},
     supervisor::{Lease, reduce_state},
 };
@@ -18,17 +18,31 @@ fn capsule_is_canonical_signed_single_use_and_expiring() {
     let dir = tempdir().unwrap();
     let codec = CapsuleCodec::new([7; 32]);
     let token = codec.seal(&capsule(dir.path())).unwrap();
+    assert_eq!(
+        token,
+        codec.seal(&capsule_from_token(&codec, &token)).unwrap()
+    );
     let mut replay = ReplayGuard::in_memory();
     codec.open(&token, Utc::now(), &mut replay).unwrap();
     assert!(codec.open(&token, Utc::now(), &mut replay).is_err());
 
-    let expired = capsule(dir.path()).with_start_expiry(Utc::now() - Duration::seconds(1));
+    let expired = ExecutionCapsule::fixture(
+        dir.path(),
+        Utc::now() - Duration::minutes(15),
+        Utc::now() - Duration::seconds(1),
+    );
     let expired_token = codec.seal(&expired).unwrap();
     assert!(
         codec
             .open(&expired_token, Utc::now(), &mut ReplayGuard::in_memory())
             .is_err()
     );
+}
+
+fn capsule_from_token(codec: &CapsuleCodec, token: &str) -> ExecutionCapsule {
+    codec
+        .open(token, Utc::now(), &mut ReplayGuard::in_memory())
+        .unwrap()
 }
 
 #[test]
@@ -38,6 +52,18 @@ fn capability_subset_rejects_escalation() {
     requested.capabilities = CapabilitySet::read_write_no_network();
     let ceiling = CapabilitySet::read_only();
     assert!(requested.validate_capability_subset(&ceiling).is_err());
+}
+
+#[test]
+fn subprocess_tools_require_honest_unrestricted_network_authority() {
+    let mut capabilities = CapabilitySet::read_write_no_network();
+    capabilities.tools.insert("Bash".into());
+    capabilities.bash.insert("cargo test".into());
+    assert!(validate_child_network_authority(&capabilities).is_err());
+    capabilities
+        .network
+        .insert("unrestricted-child-network".into());
+    assert!(validate_child_network_authority(&capabilities).is_ok());
 }
 
 #[test]

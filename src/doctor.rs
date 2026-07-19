@@ -26,15 +26,55 @@ pub fn run(plugin_root: &Path, state_root: &Path) -> DoctorReport {
             ok: state_root.is_dir(),
             detail: state_root.display().to_string(),
         },
-        Check {
-            name: "provider_profile".into(),
-            ok: std::env::var_os("MAKI_PROFILE").is_some(),
-            detail: "MAKI_PROFILE must identify an independently authenticated Maki profile".into(),
-        },
+        profile_check(plugin_root),
     ];
     DoctorReport {
         ok: checks.iter().all(|check| check.ok),
         checks,
+    }
+}
+
+fn profile_check(plugin_root: &Path) -> Check {
+    let Some(profile) = std::env::var_os("MAKI_PROFILE").map(std::path::PathBuf::from) else {
+        return Check {
+            name: "provider_profile".into(),
+            ok: false,
+            detail: "MAKI_PROFILE is unset".into(),
+        };
+    };
+    if !profile.is_absolute() || !profile.is_dir() {
+        return Check {
+            name: "provider_profile".into(),
+            ok: false,
+            detail: "MAKI_PROFILE must be an absolute directory".into(),
+        };
+    }
+    let output = Command::new(plugin_root.join("bin/maki-darwin-arm64"))
+        .args(["auth", "status"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("HOME", profile.join("home"))
+        .env("XDG_CONFIG_HOME", profile.join("config"))
+        .env("XDG_DATA_HOME", profile.join("data"))
+        .env("XDG_CACHE_HOME", profile.join("cache"))
+        .output();
+    match output {
+        Ok(output) => Check {
+            name: "provider_profile".into(),
+            ok: output.status.success(),
+            detail: String::from_utf8_lossy(if output.status.success() {
+                &output.stdout
+            } else {
+                &output.stderr
+            })
+            .trim()
+            .into(),
+        },
+        Err(error) => Check {
+            name: "provider_profile".into(),
+            ok: false,
+            detail: error.to_string(),
+        },
     }
 }
 

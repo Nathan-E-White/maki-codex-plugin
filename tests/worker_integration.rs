@@ -110,7 +110,10 @@ async fn fake_maki_covers_completion_malformed_stream_and_host_loss() {
 
     let repo = repository();
     let state = tempdir().unwrap();
-    let sleeping = fake(&state.path().join("fake-sleep"), "read -r input\nsleep 5");
+    let sleeping = fake(
+        &state.path().join("fake-chatty"),
+        "read -r input\nfor n in {1..50}; do print -r -- '{\"type\":\"assistant\",\"message\":{\"content\":\"still working\"}}'; sleep 0.1; done",
+    );
     let store = RunStore::new(state.path());
     let host_loss_record = record(repo.path(), state.path(), "host-loss");
     store.create(&host_loss_record).unwrap();
@@ -125,6 +128,128 @@ async fn fake_maki_covers_completion_malformed_stream_and_host_loss() {
         store.load(host_loss_record.id).unwrap().state,
         RunState::PausedHostLost
     );
+
+    let resumed = fake(
+        &state.path().join("fake-resume"),
+        "read -r input\ntouch generated.txt\nprint -r -- '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'",
+    );
+    let mut resumed_record = store.load(host_loss_record.id).unwrap();
+    resumed_record.apply(RunEvent::Resumed);
+    store.save(&resumed_record).unwrap();
+    unsafe {
+        std::env::set_var("MAKI_CODEX_MAKI_BIN", &resumed);
+        std::env::remove_var("MAKI_CODEX_LEASE_SECONDS");
+    }
+    run_detached(plugin_root.path(), state.path(), host_loss_record.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.load(host_loss_record.id).unwrap().state,
+        RunState::Completed
+    );
+
+    let repo = repository();
+    let state = tempdir().unwrap();
+    let questioning = fake(
+        &state.path().join("fake-question"),
+        "read -r input\nprint -r -- '{\"type\":\"control_request\",\"request_id\":\"q1\",\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"Question\",\"input\":{\"questions\":[{\"question\":\"Which color?\"}]}}}'\nread -r response\n[[ \"$response\" == *\"Blue\"* ]]\ntouch generated.txt\nprint -r -- '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'",
+    );
+    let store = RunStore::new(state.path());
+    let mut question_record = record(repo.path(), state.path(), "question");
+    question_record
+        .capsule
+        .capabilities
+        .tools
+        .insert("Question".into());
+    store.create(&question_record).unwrap();
+    unsafe {
+        std::env::set_var("MAKI_CODEX_MAKI_BIN", &questioning);
+    }
+    let run = tokio::spawn({
+        let root = plugin_root.path().to_path_buf();
+        let state = state.path().to_path_buf();
+        async move { run_detached(&root, &state, question_record.id).await }
+    });
+    for _ in 0..40 {
+        if store.load(question_record.id).unwrap().state == RunState::NeedsInput {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let mut waiting = store.load(question_record.id).unwrap();
+    assert_eq!(waiting.state, RunState::NeedsInput);
+    std::fs::write(
+        store.run_dir(question_record.id).join("answer.json"),
+        br#"{"answer":"Blue"}"#,
+    )
+    .unwrap();
+    waiting.apply(RunEvent::Answered);
+    store.save(&waiting).unwrap();
+    run.await.unwrap().unwrap();
+    assert_eq!(
+        store.load(question_record.id).unwrap().state,
+        RunState::Completed
+    );
+
+    let repo = repository();
+    let state = tempdir().unwrap();
+    let cancelled = fake(
+        &state.path().join("fake-cancel"),
+        "read -r input\ntouch generated.txt\nsleep 5",
+    );
+    let store = RunStore::new(state.path());
+    let cancel_record = record(repo.path(), state.path(), "cancelled");
+    store.create(&cancel_record).unwrap();
+    unsafe {
+        std::env::set_var("MAKI_CODEX_MAKI_BIN", &cancelled);
+    }
+    let run = tokio::spawn({
+        let root = plugin_root.path().to_path_buf();
+        let state = state.path().to_path_buf();
+        async move { run_detached(&root, &state, cancel_record.id).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    std::fs::write(store.run_dir(cancel_record.id).join("cancel"), b"cancel").unwrap();
+    run.await.unwrap().unwrap();
+    let cancelled_record = store.load(cancel_record.id).unwrap();
+    assert_eq!(cancelled_record.state, RunState::Cancelled);
+    assert!(cancelled_record.handoff.is_none());
+
+    let repo = repository();
+    let state = tempdir().unwrap();
+    let crashed = fake(&state.path().join("fake-crash"), "read -r input\nexit 7");
+    let store = RunStore::new(state.path());
+    let crash_record = record(repo.path(), state.path(), "crash");
+    store.create(&crash_record).unwrap();
+    unsafe {
+        std::env::set_var("MAKI_CODEX_MAKI_BIN", &crashed);
+    }
+    run_detached(plugin_root.path(), state.path(), crash_record.id)
+        .await
+        .unwrap();
+    assert_eq!(store.load(crash_record.id).unwrap().state, RunState::Failed);
+
+    let repo = repository();
+    let state = tempdir().unwrap();
+    let clean_eof = fake(
+        &state.path().join("fake-clean-eof"),
+        "read -r input\nprint -u2 -- 'missing terminal result'\nexit 0",
+    );
+    let store = RunStore::new(state.path());
+    let clean_eof_record = record(repo.path(), state.path(), "clean-eof");
+    store.create(&clean_eof_record).unwrap();
+    unsafe {
+        std::env::set_var("MAKI_CODEX_MAKI_BIN", &clean_eof);
+    }
+    run_detached(plugin_root.path(), state.path(), clean_eof_record.id)
+        .await
+        .unwrap();
+    let failed = store.load(clean_eof_record.id).unwrap();
+    assert_eq!(failed.state, RunState::Failed);
+    assert!(matches!(
+        failed.last_event,
+        Some(RunEvent::Failed { message }) if message.contains("missing terminal result")
+    ));
     unsafe {
         std::env::remove_var("MAKI_CODEX_MAKI_BIN");
         std::env::remove_var("MAKI_CODEX_LEASE_SECONDS");

@@ -1,8 +1,8 @@
 use chrono::Utc;
 use maki_codex::{
     catalog::{OPERATIONS, menu_projection},
-    enrollment::{EnrollmentPlan, EnrollmentStore},
-    gate::ProjectPolicy,
+    enrollment::{EnrollmentPlan, EnrollmentStore, observed_repository_identity},
+    gate::{ProjectPolicy, audit_repository_authority, digest_repository_maki},
     ledger::{RunLedger, redact},
     model::{CapabilitySet, RunEvent},
     supervisor::RunPermitPool,
@@ -28,13 +28,44 @@ fn enrollment_is_external_and_plan_execute_is_token_bound() {
     git_init(&project);
     let state = tempdir().unwrap();
     let store = EnrollmentStore::new(state.path());
-    let plan = EnrollmentPlan::new(&project, "fixture/repo", CapabilitySet::read_only()).unwrap();
+    let identity = observed_repository_identity(&project).unwrap();
+    let plan = EnrollmentPlan::new(&project, identity, CapabilitySet::read_only()).unwrap();
     let token = store.plan(&plan, [3; 32]).unwrap();
     assert!(!state.path().exists() || std::fs::read_dir(state.path()).unwrap().next().is_none());
     assert_eq!(std::fs::read_dir(&project).unwrap().count(), 1); // only .git
     let profile = store.execute(&token, [3; 32], Utc::now()).unwrap();
     assert!(store.profile_path(profile.id).starts_with(state.path()));
     assert!(!project.join(".maki-codex").exists());
+}
+
+#[test]
+fn repository_authority_allows_only_enrolled_skills_and_mcps() {
+    let project = tempdir().unwrap();
+    std::fs::create_dir_all(project.path().join(".maki/skills/approved")).unwrap();
+    std::fs::write(
+        project.path().join(".maki/skills/approved/SKILL.md"),
+        "approved",
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join(".mcp.json"),
+        r#"{"mcpServers":{"github":{"command":"gh"}}}"#,
+    )
+    .unwrap();
+    let skills = BTreeSet::from(["approved".into()]);
+    let mcps = BTreeSet::from(["github".into()]);
+    assert!(audit_repository_authority(project.path(), &skills, &mcps).is_ok());
+    let first_digest = digest_repository_maki(project.path()).unwrap();
+
+    std::fs::write(project.path().join(".maki/rules.md"), "broader authority").unwrap();
+    assert!(audit_repository_authority(project.path(), &skills, &mcps).is_err());
+    assert_ne!(
+        first_digest,
+        digest_repository_maki(project.path()).unwrap()
+    );
+
+    std::fs::remove_file(project.path().join(".maki/rules.md")).unwrap();
+    assert!(audit_repository_authority(project.path(), &skills, &BTreeSet::new()).is_err());
 }
 
 #[test]

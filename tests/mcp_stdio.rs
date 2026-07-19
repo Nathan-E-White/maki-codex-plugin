@@ -45,6 +45,7 @@ async fn initializes_lists_exact_catalog_and_serves_dashboard() {
 
     let initialized = request(&mut stdin, &mut lines, json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).await;
     assert_eq!(initialized["result"]["capabilities"]["tools"], json!({}));
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "maki-codex");
     stdin
         .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
         .await
@@ -69,7 +70,15 @@ async fn initializes_lists_exact_catalog_and_serves_dashboard() {
     for tool in tools["result"]["tools"].as_array().unwrap() {
         assert!(tool["annotations"].is_object());
         assert_eq!(tool["outputSchema"]["type"], "object");
+        assert_eq!(tool["_meta"]["ui/outputTemplate"], "ui://maki/run-console");
     }
+    let enrollment = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "maki_plan_enrollment")
+        .unwrap();
+    assert!(enrollment["inputSchema"]["properties"]["allowed_tools"].is_object());
 
     let resources = request(
         &mut stdin,

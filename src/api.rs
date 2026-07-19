@@ -1,9 +1,14 @@
 use crate::{
     capsule::{CapsuleCodec, ReplayGuard},
-    catalog::DASHBOARD_URI,
+    catalog::{DASHBOARD_URI, menu_projection},
     doctor,
-    enrollment::{EnrollmentPlan, EnrollmentProfile, EnrollmentStore},
-    gate::{audit_repository_maki, hash_allowlist, validate_delegation},
+    enrollment::{
+        EnrollmentPlan, EnrollmentProfile, EnrollmentStore, observed_repository_identity,
+    },
+    gate::{
+        audit_repository_authority, audit_repository_maki, hash_allowlist,
+        validate_child_network_authority, validate_delegation,
+    },
     model::{CapabilitySet, ExecutionCapsule, RunEvent, RunState},
     state::{RunRecord, RunStore},
 };
@@ -13,8 +18,9 @@ use rmcp::{
     ErrorData as McpError, Json, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        Annotated, ListResourcesResult, RawResource, ReadResourceRequestParams, ReadResourceResult,
-        ResourceContents, ServerCapabilities, ServerInfo,
+        Annotated, Implementation, ListResourcesResult, Meta, RawResource,
+        ReadResourceRequestParams, ReadResourceResult, ResourceContents, ServerCapabilities,
+        ServerInfo,
     },
     schemars,
     service::RequestContext,
@@ -72,6 +78,13 @@ impl MakiServer {
         McpError::invalid_params(error.to_string(), None)
     }
 
+    fn dashboard_meta() -> Meta {
+        Meta(serde_json::Map::from_iter([
+            ("ui/outputTemplate".into(), json!(DASHBOARD_URI)),
+            ("ui/resourceUri".into(), json!(DASHBOARD_URI)),
+        ]))
+    }
+
     fn spawn_worker(&self, run_id: Uuid) -> anyhow::Result<u32> {
         let executable = std::env::current_exe()?;
         let child = Command::new(executable)
@@ -86,7 +99,11 @@ impl MakiServer {
         Ok(child.id())
     }
 
-    fn start_lock(&self, project: &str) -> anyhow::Result<std::fs::File> {
+    fn start_lock(
+        &self,
+        project: &str,
+        exclude_run: Option<Uuid>,
+    ) -> anyhow::Result<std::fs::File> {
         std::fs::create_dir_all(&self.state_root)?;
         let lock = OpenOptions::new()
             .create(true)
@@ -99,6 +116,7 @@ impl MakiServer {
             .runs
             .list()?
             .into_iter()
+            .filter(|run| Some(run.id) != exclude_run)
             .filter(|run| {
                 matches!(
                     run.state,
@@ -123,19 +141,26 @@ impl MakiServer {
         worktree_must_be_new: bool,
     ) -> anyhow::Result<()> {
         validate_delegation(capsule, &profile.policy)?;
+        anyhow::ensure!(
+            observed_repository_identity(&profile.policy.root)?
+                == profile.policy.repository_identity,
+            "live repository identity differs from enrollment"
+        );
         audit_repository_maki(
             &profile.policy.root,
             profile.policy.repository_maki_digest.as_deref(),
+        )?;
+        audit_repository_authority(
+            &profile.policy.root,
+            &profile.policy.allowed_skills,
+            &profile.policy.allowed_mcps,
         )?;
         anyhow::ensure!(
             capsule.skills_hash == hash_allowlist(&profile.policy.allowed_skills)
                 && capsule.mcps_hash == hash_allowlist(&profile.policy.allowed_mcps),
             "skills or MCP allowlist hash differs from enrollment"
         );
-        anyhow::ensure!(
-            std::env::var_os("MAKI_PROFILE").is_some(),
-            "Maki provider profile is not ready"
-        );
+        self.verify_model_ready(&capsule.requested_model)?;
         let status = Command::new("git")
             .args(["status", "--porcelain"])
             .current_dir(&profile.policy.root)
@@ -152,6 +177,15 @@ impl MakiServer {
             String::from_utf8_lossy(&head.stdout).trim() == capsule.base_commit,
             "capsule base commit does not match project HEAD"
         );
+        let base_ref = Command::new("git")
+            .args(["rev-parse", &capsule.base_ref])
+            .current_dir(&profile.policy.root)
+            .output()?;
+        anyhow::ensure!(
+            base_ref.status.success()
+                && String::from_utf8_lossy(&base_ref.stdout).trim() == capsule.base_commit,
+            "capsule base ref does not resolve to the sealed commit"
+        );
         let planned_worktree = std::path::Path::new(&capsule.worktree.path);
         anyhow::ensure!(
             planned_worktree.is_absolute()
@@ -162,6 +196,44 @@ impl MakiServer {
                     planned_worktree.is_dir()
                 },
             "worktree does not match the managed run lifecycle"
+        );
+        Ok(())
+    }
+
+    fn verify_model_ready(&self, requested_model: &str) -> anyhow::Result<()> {
+        let profile = std::env::var_os("MAKI_PROFILE")
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow::anyhow!("MAKI_PROFILE is not configured"))?;
+        anyhow::ensure!(
+            profile.is_absolute() && profile.is_dir(),
+            "MAKI_PROFILE must be an absolute directory"
+        );
+        let maki = self.plugin_root.join("bin/maki-darwin-arm64");
+        let configure = |command: &mut Command| {
+            command
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                .env("HOME", profile.join("home"))
+                .env("XDG_CONFIG_HOME", profile.join("config"))
+                .env("XDG_DATA_HOME", profile.join("data"))
+                .env("XDG_CACHE_HOME", profile.join("cache"));
+        };
+        let mut auth_command = Command::new(&maki);
+        auth_command.args(["auth", "status"]);
+        configure(&mut auth_command);
+        let auth = auth_command.output()?;
+        anyhow::ensure!(
+            auth.status.success(),
+            "Maki provider authentication is not ready"
+        );
+        let mut models_command = Command::new(&maki);
+        models_command.arg("models");
+        configure(&mut models_command);
+        let models = models_command.output()?;
+        anyhow::ensure!(
+            models.status.success()
+                && String::from_utf8_lossy(&models.stdout).contains(requested_model),
+            "requested model is unavailable in the selected Maki profile"
         );
         Ok(())
     }
@@ -176,6 +248,8 @@ pub struct ProjectParams {
     pub allowed_skills: Vec<String>,
     #[serde(default)]
     pub allowed_mcps: Vec<String>,
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
     #[serde(default)]
     pub allowed_bash: Vec<String>,
     #[serde(default)]
@@ -224,6 +298,14 @@ impl ServerHandler for MakiServer {
                 .enable_tools()
                 .enable_resources()
                 .build(),
+            server_info: Implementation {
+                name: "maki-codex".into(),
+                title: Some("Maki Codex Delegation Harness".into()),
+                version: env!("CARGO_PKG_VERSION").into(),
+                description: Some("Guarded local delegation to packaged Maki".into()),
+                icons: None,
+                website_url: Some("https://github.com/tontinton/maki".into()),
+            },
             instructions: Some(
                 "Guarded, capsule-bound delegation to packaged Maki over local STDIO only.".into(),
             ),
@@ -257,7 +339,11 @@ impl ServerHandler for MakiServer {
             contents: vec![ResourceContents::TextResourceContents {
                 uri: DASHBOARD_URI.into(),
                 mime_type: Some("text/html;profile=mcp-app".into()),
-                text: include_str!("../ui/run-console.html").into(),
+                text: include_str!("../ui/run-console.html").replace(
+                    "__MAKI_MENU__",
+                    &serde_json::to_string(&menu_projection())
+                        .map_err(|error| McpError::internal_error(error.to_string(), None))?,
+                ),
                 meta: None,
             }],
         })
@@ -267,6 +353,7 @@ impl ServerHandler for MakiServer {
 #[tool_router(router = tool_router)]
 impl MakiServer {
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Check packaged binaries, auth, git, GitHub, provider profile, and state readiness.",
         annotations(
             read_only_hint = true,
@@ -280,6 +367,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Create a read-only, sealed plan for external project enrollment.",
         annotations(
             read_only_hint = true,
@@ -293,10 +381,25 @@ impl MakiServer {
         Parameters(input): Parameters<ProjectParams>,
     ) -> Result<Json<DashboardOutput>, McpError> {
         let mut ceiling = CapabilitySet::read_write_no_network();
+        ceiling.tools.extend(input.allowed_tools);
         ceiling.bash = input.allowed_bash.into_iter().collect();
         ceiling.network = input.allowed_network.into_iter().collect();
         ceiling.mcps = input.allowed_mcps.iter().cloned().collect();
+        if !ceiling.bash.is_empty() {
+            ceiling.tools.insert("Bash".into());
+        }
+        if ceiling.network.contains("web-search") {
+            ceiling.tools.insert("WebSearch".into());
+        }
+        if ceiling
+            .network
+            .iter()
+            .any(|entry| entry != "web-search" && entry != "unrestricted-child-network")
+        {
+            ceiling.tools.insert("WebFetch".into());
+        }
         ceiling.may_publish_draft_pr = input.publish_draft_pr;
+        validate_child_network_authority(&ceiling).map_err(Self::fail)?;
         let mut plan = EnrollmentPlan::new(
             std::path::Path::new(&input.project_path),
             input.repository_identity,
@@ -306,6 +409,8 @@ impl MakiServer {
         plan.allowed_models = input.allowed_models.into_iter().collect();
         plan.allowed_skills = input.allowed_skills.into_iter().collect();
         plan.allowed_mcps = input.allowed_mcps.into_iter().collect();
+        audit_repository_authority(&plan.project_root, &plan.allowed_skills, &plan.allowed_mcps)
+            .map_err(Self::fail)?;
         if plan.allowed_models.is_empty() {
             return Err(Self::fail(
                 "at least one exact provider/model must be enrolled",
@@ -318,6 +423,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Execute an exact sealed project enrollment plan outside the target repository.",
         annotations(
             read_only_hint = false,
@@ -337,6 +443,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Validate and seal an immutable delegation capsule without starting work.",
         annotations(
             read_only_hint = true,
@@ -361,6 +468,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Consume a sealed delegation capsule once and start an isolated detached worker.",
         annotations(
             read_only_hint = false,
@@ -390,7 +498,7 @@ impl MakiServer {
         self.verify_ready(&capsule, &profile, true)
             .map_err(Self::fail)?;
         let lock = self
-            .start_lock(&capsule.canonical_project_path)
+            .start_lock(&capsule.canonical_project_path, None)
             .map_err(Self::fail)?;
         let mut record = RunRecord::new(capsule);
         record.apply(RunEvent::StartRequested);
@@ -402,6 +510,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "List persisted delegation runs without waking a model.",
         annotations(
             read_only_hint = true,
@@ -415,6 +524,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Read one delegation run and its current attention state.",
         annotations(
             read_only_hint = true,
@@ -431,6 +541,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Renew the local host lease and wait for attention or terminal state without invoking a model.",
         annotations(
             read_only_hint = true,
@@ -466,6 +577,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Answer an existing bounded Maki question; cannot approve authority outside the capsule.",
         annotations(
             read_only_hint = false,
@@ -478,6 +590,7 @@ impl MakiServer {
         &self,
         Parameters(input): Parameters<AnswerParams>,
     ) -> Result<Json<DashboardOutput>, McpError> {
+        let lock = self.runs.lock_run(input.run_id).map_err(Self::fail)?;
         let mut record = self.runs.load(input.run_id).map_err(Self::fail)?;
         if record.state != RunState::NeedsInput {
             return Err(Self::fail("run is not waiting for input"));
@@ -499,10 +612,12 @@ impl MakiServer {
         .map_err(Self::fail)?;
         record.apply(RunEvent::Answered);
         self.runs.save(&record).map_err(Self::fail)?;
+        FileExt::unlock(&lock).map_err(Self::fail)?;
         self.output(record)
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Read a paused run and describe the exact authority needed for a resume capsule.",
         annotations(
             read_only_hint = true,
@@ -548,6 +663,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Consume a new sealed capsule and resume the same persisted Maki session.",
         annotations(
             read_only_hint = false,
@@ -566,7 +682,7 @@ impl MakiServer {
             .open(&input.sealed_token, Utc::now(), &mut replay)
             .map_err(Self::fail)?;
         let lock = self
-            .start_lock(&capsule.canonical_project_path)
+            .start_lock(&capsule.canonical_project_path, Some(capsule.request_id))
             .map_err(Self::fail)?;
         let mut record = self.runs.load(capsule.request_id).map_err(Self::fail)?;
         if !matches!(
@@ -590,6 +706,7 @@ impl MakiServer {
             .map_err(Self::fail)?;
         record.capsule = capsule;
         record.apply(RunEvent::Resumed);
+        self.runs.save(&record).map_err(Self::fail)?;
         record.worker_pid = Some(self.spawn_worker(record.id).map_err(Self::fail)?);
         self.runs.save(&record).map_err(Self::fail)?;
         FileExt::unlock(&lock).map_err(Self::fail)?;
@@ -597,6 +714,7 @@ impl MakiServer {
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Cancel a run directly because cancellation only reduces authority.",
         annotations(
             read_only_hint = false,
@@ -609,15 +727,18 @@ impl MakiServer {
         &self,
         Parameters(input): Parameters<RunParams>,
     ) -> Result<Json<DashboardOutput>, McpError> {
-        let mut record = self.runs.load(input.run_id).map_err(Self::fail)?;
+        let lock = self.runs.lock_run(input.run_id).map_err(Self::fail)?;
         std::fs::write(self.runs.run_dir(input.run_id).join("cancel"), b"cancel")
             .map_err(Self::fail)?;
+        let mut record = self.runs.load(input.run_id).map_err(Self::fail)?;
         record.apply(RunEvent::Cancelled);
         self.runs.save(&record).map_err(Self::fail)?;
+        FileExt::unlock(&lock).map_err(Self::fail)?;
         self.output(record)
     }
 
     #[tool(
+        meta = Self::dashboard_meta(),
         description = "Return the deterministic evidence and draft-PR handoff for a terminal run.",
         annotations(
             read_only_hint = true,

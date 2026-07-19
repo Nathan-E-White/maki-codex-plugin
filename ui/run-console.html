@@ -19,8 +19,8 @@
   <section id="milestones" class="card"><div class="label">Milestones and attention</div><div class="track"><div id="progress" class="fill"></div></div><div id="events" class="sub">Milestones stay here; only questions, failures, and terminal results request attention.</div><div id="menu" class="menu"></div></section>
 </main>
 <script>
-const operations=["doctor","plan enrollment","execute enrollment","plan delegation","start run","list runs","get run","wait run","answer run","plan resume","resume run","cancel run","get handoff"];
-document.querySelector('#menu').innerHTML=operations.map(x=>`<span class="chip">${x}</span>`).join('');
+const operations=__MAKI_MENU__;
+document.querySelector('#menu').innerHTML=operations.map(x=>`<span class="chip">${x.label}</span>`).join('');
 function render(payload){const d=payload?.data??payload??{};const run=d.run??d; if(run.state){state.textContent=run.state;state.className='value '+(['failed','needs_input'].includes(run.state)?'attention':'ok')} if(run.capsule){enrollment.textContent=run.capsule.repository_identity;budget.textContent=`${Math.round(run.capsule.max_seconds/60)}m · ${run.capsule.max_turns} turns`} if(run.handoff){evidence.textContent=run.handoff.draft_pr_url?'Verified draft PR':'Evidence verified';evidence.className='value ok'} if(run.last_event){events.textContent=JSON.stringify(run.last_event);progress.style.width=run.state==='completed'?'100%':'55%'}}
 window.addEventListener('message',e=>{if(e.data?.toolResult)render(e.data.toolResult)});window.makiRender=render;
 </script>

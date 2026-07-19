@@ -1,12 +1,13 @@
 #!/bin/zsh
 set -euo pipefail
 plugin_root=${0:A:h:h}
+codex_root=${CODEX_HOME:-$HOME/.codex}
 cd "$plugin_root"
 
-python3 /Users/nathanwhite/.codex/skills/.system/plugin-creator/scripts/validate_plugin.py .
+python3 "$codex_root/skills/.system/plugin-creator/scripts/validate_plugin.py" .
 for skill in skills/*; do
   [[ -d "$skill" ]] || continue
-  python3 /Users/nathanwhite/.codex/skills/.system/skill-creator/scripts/quick_validate.py "$skill"
+  python3 "$codex_root/skills/.system/skill-creator/scripts/quick_validate.py" "$skill"
 done
 
 for binary in bin/maki-darwin-arm64 bin/maki-codex-darwin-arm64; do

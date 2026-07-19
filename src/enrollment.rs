@@ -1,5 +1,5 @@
 use crate::{
-    gate::{ProjectPolicy, digest_repository_maki},
+    gate::{ProjectPolicy, audit_repository_authority, digest_repository_maki},
     model::CapabilitySet,
 };
 use anyhow::Context;
@@ -7,7 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -44,10 +44,15 @@ impl EnrollmentPlan {
             "project is not a git repository"
         );
         let repository_maki_digest = digest_repository_maki(&root)?;
+        let repository_identity = repository_identity.into().to_ascii_lowercase();
+        anyhow::ensure!(
+            repository_identity == observed_repository_identity(&root)?,
+            "repository identity does not match the canonical git repository"
+        );
         Ok(Self {
             id: Uuid::new_v4(),
             project_root: root,
-            repository_identity: repository_identity.into(),
+            repository_identity,
             capability_ceiling: ceiling,
             expires_at: Utc::now() + Duration::minutes(15),
             allowed_skills: BTreeSet::new(),
@@ -132,6 +137,15 @@ impl EnrollmentStore {
             plan.project_root.canonicalize()? == plan.project_root,
             "project identity changed"
         );
+        anyhow::ensure!(
+            digest_repository_maki(&plan.project_root)? == plan.repository_maki_digest,
+            "repository Maki/MCP configuration changed after planning"
+        );
+        anyhow::ensure!(
+            observed_repository_identity(&plan.project_root)? == plan.repository_identity,
+            "repository identity changed after planning"
+        );
+        audit_repository_authority(&plan.project_root, &plan.allowed_skills, &plan.allowed_mcps)?;
         let profile = EnrollmentProfile {
             id,
             enrolled_at: now,
@@ -152,6 +166,51 @@ impl EnrollmentStore {
         )?;
         Ok(profile)
     }
+}
+
+fn normalize_github_remote(remote: &str) -> Option<String> {
+    let trimmed = remote.trim().trim_end_matches(".git");
+    let repository = trimmed
+        .strip_prefix("git@github.com:")
+        .or_else(|| trimmed.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| trimmed.strip_prefix("https://github.com/"))?;
+    Some(repository.trim_matches('/').to_ascii_lowercase())
+}
+
+pub fn observed_repository_identity(root: &Path) -> anyhow::Result<String> {
+    let remote = std::process::Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(root)
+        .output()?;
+    if remote.status.success() {
+        let remote = String::from_utf8(remote.stdout)?;
+        if let Some(identity) = normalize_github_remote(&remote) {
+            return Ok(identity);
+        }
+        return Ok(format!(
+            "remote:{}",
+            hex::encode(Sha256::digest(remote.trim().as_bytes()))
+        ));
+    }
+    let common = std::process::Command::new("git")
+        .args(["rev-parse", "--git-common-dir"])
+        .current_dir(root)
+        .output()?;
+    anyhow::ensure!(
+        common.status.success(),
+        "cannot resolve git repository identity"
+    );
+    let raw = PathBuf::from(String::from_utf8(common.stdout)?.trim());
+    let common = if raw.is_absolute() {
+        raw
+    } else {
+        root.join(raw)
+    }
+    .canonicalize()?;
+    Ok(format!(
+        "local:{}",
+        hex::encode(Sha256::digest(common.to_string_lossy().as_bytes()))
+    ))
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {

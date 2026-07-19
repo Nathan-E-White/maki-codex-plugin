@@ -4,6 +4,7 @@ use crate::{
     supervisor::reduce_state,
 };
 use chrono::{DateTime, Utc};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -156,5 +157,17 @@ impl RunStore {
         }
         runs.sort_by_key(|run: &RunRecord| run.created_at);
         Ok(runs)
+    }
+
+    pub fn lock_run(&self, id: Uuid) -> anyhow::Result<std::fs::File> {
+        std::fs::create_dir_all(self.run_dir(id))?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.run_dir(id).join("state.lock"))?;
+        lock.lock_exclusive()?;
+        Ok(lock)
     }
 }
