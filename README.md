@@ -1,0 +1,41 @@
+# Maki Codex Delegation Plugin
+
+Maki delegates well-defined coding work to the pinned upstream Maki v0.4.1 binary through a guarded Rust STDIO MCP harness. The harness seals request-bound authority, creates an external git worktree, leases the detached worker to the supervising Codex task, verifies deterministic evidence, and owns the commit/push/draft-PR handoff.
+
+![Maki-roll mechanic workshop](assets/maki-widescreen.png)
+
+## Safety boundary
+
+Maki is the only v1 worker. It never receives Codex credentials or connectors and never publishes. A single-use capsule fixes the repository, base commit, exact model, capability ceiling, allowlist hashes, worktree, 45-minute limit, and 30-turn limit. If the Codex host stops renewing the lease, the worker is interrupted and persisted as `paused_host_lost`.
+
+The MCP server exposes planning, enrollment, run supervision, cancellation, and evidence handoff tools over local STDIO only. The interactive `ui://maki/run-console` resource is bundled in the binary.
+
+## Package
+
+- `bin/maki-darwin-arm64`: upstream v0.4.1 at `d5fba11fd85b48f21c519c08a3f9a1e379b9bc4a`.
+- `bin/maki-codex-darwin-arm64`: this Rust harness.
+- `vendor/maki`: upstream MIT license and build provenance.
+- `skills`: router plus project, delegation, run, and review workflows.
+- `assets/pet`: complete 8×9 Codex pet package; it is not installed automatically.
+
+The launcher verifies both SHA-256 files and refuses non-macOS-arm64 hosts. It never downloads or compiles at runtime.
+
+## Build and verify
+
+```sh
+./scripts/build-harness.sh
+./scripts/verify-package.sh
+```
+
+Rebuilding upstream is an explicit release action:
+
+```sh
+./scripts/build-pinned-maki.sh
+```
+
+The provider-free CI uses the deterministic fake Maki. The opt-in `release-provider-smoke.sh` spends provider credits only when `MAKI_RELEASE_PROVIDER_SMOKE=1` and an exact `MAKI_RELEASE_MODEL` are supplied.
+
+## State and publishing
+
+Managed profiles, sealed-nonce history, run ledgers, evidence, and worktrees default to `~/.codex/state/maki`; set `MAKI_CODEX_STATE_ROOT` to override. Target repositories receive no enrollment files. Recoverable worktrees and evidence are retained. Draft PR publication additionally requires a GitHub remote, authenticated `gh`, and sealed publishing authority. Merging is never automatic.
+

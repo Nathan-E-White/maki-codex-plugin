@@ -1,3 +1,4 @@
 interface:
   display_name: "Maki Delegate"
-  short_description: "Help with Maki Delegate tasks"
+  short_description: "Seal and start bounded coding runs"
+  default_prompt: "Turn this concrete implementation brief into a sealed Maki capsule, start the run, and wait for attention or completion."

@@ -1,0 +1,36 @@
+[package]
+name = "maki-codex"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Guarded Codex delegation harness for Maki"
+
+[dependencies]
+anyhow = "1.0.100"
+base64 = "0.22.1"
+chrono = { version = "0.4.42", features = ["serde"] }
+clap = { version = "4.5.53", features = ["derive", "env"] }
+fs2 = "0.4.3"
+hmac = "0.12.1"
+hex = "0.4.3"
+regex = "1.12.2"
+rmcp = { version = "0.16.0", default-features = false, features = ["server", "transport-io", "macros"] }
+schemars = { version = "1.1.0", features = ["chrono04", "uuid1"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+sha2 = "0.10.9"
+subtle = "2.6.1"
+thiserror = "2.0.17"
+tokio = { version = "1.48.0", features = ["macros", "process", "rt-multi-thread", "signal", "time", "io-util", "io-std"] }
+uuid = { version = "1.19.0", features = ["v4", "serde"] }
+walkdir = "2.5.0"
+
+[dev-dependencies]
+tempfile = "3.23.0"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+

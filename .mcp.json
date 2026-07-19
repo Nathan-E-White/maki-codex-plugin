@@ -1,3 +1,9 @@
 {
-  "mcpServers": {}
+  "mcpServers": {
+    "maki": {
+      "command": "./scripts/launch-maki-mcp.sh",
+      "cwd": ".",
+      "env_vars": ["MAKI_CODEX_STATE_ROOT", "MAKI_PROFILE"]
+    }
+  }
 }

@@ -1,3 +1,4 @@
 interface:
   display_name: "Maki"
-  short_description: "Help with Maki tasks and workflows"
+  short_description: "Route guarded Maki delegation work"
+  default_prompt: "Use Maki to route this request through project enrollment, sealed delegation, run supervision, or evidence review."

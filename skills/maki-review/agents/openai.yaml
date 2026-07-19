@@ -1,3 +1,4 @@
 interface:
   display_name: "Maki Review"
-  short_description: "Help with Maki Review tasks"
+  short_description: "Present evidence and draft-PR handoffs"
+  default_prompt: "Validate the Maki Evidence Gate result and give me a concise code, checks, commit, and draft-PR handoff."
