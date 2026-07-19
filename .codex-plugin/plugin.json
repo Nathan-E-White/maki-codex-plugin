@@ -1,0 +1,20 @@
+{
+  "name": "maki",
+  "version": "0.1.0",
+  "description": "Maki plugin",
+  "author": {
+    "name": "Local developer"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Maki",
+    "shortDescription": "Use Maki in Codex.",
+    "longDescription": "Maki adds a local Codex plugin scaffold.",
+    "developerName": "Local developer",
+    "category": "Productivity",
+    "capabilities": [],
+    "defaultPrompt": "Help me use Maki."
+  },
+  "mcpServers": "./.mcp.json",
+  "apps": "./.app.json"
+}
