@@ -15,14 +15,64 @@ use tokio::{
 };
 use uuid::Uuid;
 
+const MAKI_CORE_TOOLS: &[&str] = &[
+    "Bash",
+    "Batch",
+    "CodeExecution",
+    "Edit",
+    "MultiEdit",
+    "Glob",
+    "Grep",
+    "Index",
+    "Memory",
+    "Question",
+    "Read",
+    "Skill",
+    "Task",
+    "TodoWrite",
+    "ViewImage",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+const PREAPPROVABLE_CORE_TOOLS: &[&str] = &[
+    "Edit",
+    "MultiEdit",
+    "Glob",
+    "Grep",
+    "Index",
+    "Read",
+    "TodoWrite",
+    "ViewImage",
+    "Write",
+];
+
 pub fn normalize_stream_line(line: &str) -> anyhow::Result<Option<RunEvent>> {
     let value: Value = serde_json::from_str(line).context("malformed Maki stream JSON")?;
     match value.get("type").and_then(Value::as_str) {
         Some("assistant") => {
-            let summary = value
-                .pointer("/message/content")
-                .and_then(Value::as_str)
-                .unwrap_or("Maki made progress");
+            let content = value.pointer("/message/content").unwrap_or(&Value::Null);
+            let summary = content
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| {
+                    content.as_array().and_then(|blocks| {
+                        blocks.iter().find_map(|block| {
+                            block.get("text").and_then(Value::as_str).map(str::to_owned)
+                        })
+                    })
+                })
+                .or_else(|| {
+                    content.as_array().and_then(|blocks| {
+                        let tools = blocks
+                            .iter()
+                            .filter_map(|block| block.get("name").and_then(Value::as_str))
+                            .collect::<Vec<_>>();
+                        (!tools.is_empty()).then(|| format!("Maki invoked {}", tools.join(", ")))
+                    })
+                })
+                .unwrap_or_else(|| "Maki made progress".into());
             Ok(Some(RunEvent::Milestone {
                 summary: summary.chars().take(500).collect(),
             }))
@@ -96,15 +146,24 @@ pub async fn run_detached(
     #[cfg(not(debug_assertions))]
     let fake_binary: Option<std::path::PathBuf> = None;
     if fake_binary.is_some() {
-        for directory in ["config", "data", "cache"] {
+        for directory in ["config", "data", "state", "cache"] {
             std::fs::create_dir_all(xdg.join(directory))?;
         }
     } else {
         prepare_profile(&xdg, resuming)?;
+        write_permission_profile(&xdg, &record.capsule)?;
     }
     let is_fake = fake_binary.is_some();
     let maki_binary = fake_binary.unwrap_or_else(|| plugin_root.join("bin/maki-darwin-arm64"));
-    let sandbox_profile = sandbox_profile(worktree, &run_dir, true);
+    let sandbox_profile = sandbox_profile(
+        worktree,
+        &run_dir,
+        record
+            .capsule
+            .capabilities
+            .network
+            .contains("unrestricted-child-network"),
+    )?;
     std::fs::create_dir_all(run_dir.join("tmp"))?;
     let mut command = if is_fake {
         Command::new(maki_binary)
@@ -123,6 +182,14 @@ pub async fn run_detached(
         "--no-commands",
         "--exit-on-done",
     ]);
+    let disallowed_tools = disallowed_core_tools(&record.capsule.capabilities.tools);
+    if !disallowed_tools.is_empty() {
+        command.args(["--disallowed-tools", &disallowed_tools]);
+    }
+    let preapproved_tools = preapproved_core_tools(&record.capsule.capabilities.tools);
+    if !preapproved_tools.is_empty() {
+        command.args(["--allowed-tools", &preapproved_tools]);
+    }
     if resuming {
         command.args(["--session", &record.session_id.to_string()]);
     } else {
@@ -147,6 +214,7 @@ pub async fn run_detached(
         .env("TMPDIR", run_dir.join("tmp"))
         .env("XDG_CONFIG_HOME", xdg.join("config"))
         .env("XDG_DATA_HOME", xdg.join("data"))
+        .env("XDG_STATE_HOME", xdg.join("state"))
         .env("XDG_CACHE_HOME", xdg.join("cache"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -207,6 +275,7 @@ pub async fn run_detached(
                     stream_bytes <= 8 * 1024 * 1024,
                     "Maki stream exceeds 8 MiB aggregate bound"
                 );
+                append_redacted_stream_line(&run_dir.join("stream.ndjson"), &line)?;
                 let raw: Value = match serde_json::from_str(&line) {
                     Ok(value) => value,
                     Err(error) => {
@@ -370,20 +439,14 @@ pub async fn run_detached(
     }
     if maki_succeeded {
         drop(stdin);
+        drop(lines);
         let status =
-            match tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await {
-                Ok(status) => status?,
+            match tokio::time::timeout(std::time::Duration::from_secs(3), child.wait()).await {
+                Ok(status) => Some(status?),
                 Err(_) => {
                     child.kill().await.ok();
-                    transition(
-                        &store,
-                        &ledger,
-                        &mut record,
-                        RunEvent::Failed {
-                            message: "Maki did not exit after its terminal result".into(),
-                        },
-                    )?;
-                    return Ok(());
+                    child.wait().await.ok();
+                    None
                 }
             };
         let stderr = stderr_task
@@ -395,7 +458,9 @@ pub async fn run_detached(
             stderr.len() <= 1024 * 1024,
             "Maki stderr exceeds 1 MiB bound"
         );
-        if !status.success() {
+        if let Some(status) = status
+            && !status.success()
+        {
             transition(
                 &store,
                 &ledger,
@@ -430,17 +495,34 @@ fn sandbox_path(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
-fn sandbox_profile(worktree: &Path, run_dir: &Path, allow_network: bool) -> String {
-    format!(
+fn append_redacted_stream_line(path: &Path, line: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    writeln!(file, "{}", crate::ledger::redact(line))?;
+    Ok(())
+}
+
+fn sandbox_profile(worktree: &Path, run_dir: &Path, allow_network: bool) -> anyhow::Result<String> {
+    let worktree = worktree.canonicalize()?;
+    let run_dir = run_dir.canonicalize()?;
+    Ok(format!(
         "(version 1) (deny default) (import \"system.sb\") (allow file-read*) (allow process*) (allow sysctl-read) (allow mach-lookup) {} (allow file-write* (subpath \"{}\") (subpath \"{}\"))",
         if allow_network {
             "(allow network-outbound)"
         } else {
             "(deny network*)"
         },
-        sandbox_path(worktree),
-        sandbox_path(run_dir)
-    )
+        sandbox_path(&worktree),
+        sandbox_path(&run_dir)
+    ))
 }
 
 fn question_text(input: &Value) -> String {
@@ -454,6 +536,66 @@ fn question_text(input: &Value) -> String {
         .chars()
         .take(500)
         .collect()
+}
+
+fn disallowed_core_tools(allowed: &std::collections::BTreeSet<String>) -> String {
+    MAKI_CORE_TOOLS
+        .iter()
+        .filter(|tool| {
+            !allowed
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(tool))
+        })
+        .copied()
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn preapproved_core_tools(allowed: &std::collections::BTreeSet<String>) -> String {
+    PREAPPROVABLE_CORE_TOOLS
+        .iter()
+        .filter(|tool| {
+            allowed
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(tool))
+        })
+        .copied()
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn write_permission_profile(
+    xdg: &Path,
+    capsule: &crate::model::ExecutionCapsule,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(xdg.join("config/maki"))?;
+    let mut permissions = String::from("default = \"prompt\"\n");
+    if capsule
+        .capabilities
+        .tools
+        .iter()
+        .any(|tool| tool.eq_ignore_ascii_case("Bash"))
+    {
+        permissions.push_str("\n[bash]\ndefault = \"prompt\"\nallow = [");
+        for (index, command) in capsule.capabilities.bash.iter().enumerate() {
+            if index > 0 {
+                permissions.push_str(", ");
+            }
+            permissions.push_str(&serde_json::to_string(command)?);
+        }
+        permissions.push_str("]\n");
+    }
+    if capsule
+        .capabilities
+        .tools
+        .iter()
+        .any(|tool| tool.eq_ignore_ascii_case("Question"))
+    {
+        permissions.push_str("\n[question]\ndefault = \"prompt\"\n");
+    }
+    std::fs::write(xdg.join("config/maki/permissions.toml"), permissions)
+        .context("write isolated Maki permission profile")?;
+    Ok(())
 }
 
 fn lease_is_alive(run_dir: &Path, started: std::time::Instant) -> bool {
@@ -477,7 +619,7 @@ fn lease_is_alive(run_dir: &Path, started: std::time::Instant) -> bool {
 fn prepare_profile(xdg: &Path, resuming: bool) -> anyhow::Result<()> {
     if resuming {
         anyhow::ensure!(
-            xdg.join("data").is_dir(),
+            xdg.join("data").is_dir() && xdg.join("state").is_dir(),
             "persisted Maki profile is missing"
         );
         return Ok(());
@@ -491,7 +633,7 @@ fn prepare_profile(xdg: &Path, resuming: bool) -> anyhow::Result<()> {
     );
     std::fs::create_dir_all(xdg)?;
     std::fs::create_dir_all(xdg.join("config"))?;
-    for directory in ["data", "cache"] {
+    for directory in ["data", "state", "cache"] {
         let from = source.join(directory);
         let to = xdg.join(directory);
         std::fs::create_dir_all(&to)?;
@@ -653,7 +795,7 @@ fn finalize_success(
     });
     let mut checks = Vec::new();
     for requested in &record.capsule.requested_checks {
-        let profile = sandbox_profile(worktree, run_dir, false);
+        let profile = sandbox_profile(worktree, run_dir, false)?;
         #[cfg(debug_assertions)]
         let injected_fake = std::env::var_os("MAKI_CODEX_MAKI_BIN").is_some();
         #[cfg(not(debug_assertions))]
@@ -959,5 +1101,77 @@ mod tests {
             "mcp__github__issue_read",
             &serde_json::json!({"issue":7})
         ));
+    }
+
+    #[test]
+    fn disabled_tool_projection_is_the_exact_core_complement() {
+        let allowed = ["read".into(), "WRITE".into()].into_iter().collect();
+        let disabled = disallowed_core_tools(&allowed);
+        let names = disabled
+            .split(',')
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(!names.contains("Read"));
+        assert!(!names.contains("Write"));
+        assert!(names.contains("Bash"));
+        assert!(names.contains("Task"));
+        assert_eq!(names.len(), MAKI_CORE_TOOLS.len() - 2);
+        assert_eq!(preapproved_core_tools(&allowed), "Read,Write");
+    }
+
+    #[test]
+    fn permission_profile_keeps_shell_exact_and_questions_interactive() {
+        let xdg = tempdir().unwrap();
+        std::fs::create_dir_all(xdg.path().join("config/maki")).unwrap();
+        let now = Utc::now();
+        let mut capsule = crate::model::ExecutionCapsule::fixture(
+            xdg.path(),
+            now,
+            now + chrono::Duration::minutes(15),
+        );
+        capsule.capabilities.tools = ["Bash".into(), "Question".into()].into_iter().collect();
+        capsule.capabilities.bash = ["cargo test --all".into()].into_iter().collect();
+        write_permission_profile(xdg.path(), &capsule).unwrap();
+        let profile =
+            std::fs::read_to_string(xdg.path().join("config/maki/permissions.toml")).unwrap();
+        assert!(profile.starts_with("default = \"prompt\""));
+        assert!(profile.contains("allow = [\"cargo test --all\"]"));
+        assert!(profile.contains("[question]\ndefault = \"prompt\""));
+        assert!(!preapproved_core_tools(&capsule.capabilities.tools).contains("Bash"));
+    }
+
+    #[test]
+    fn sandbox_policy_uses_canonical_roots_and_explicit_network_authority() {
+        let worktree = tempdir().unwrap();
+        let run_dir = tempdir().unwrap();
+        let offline = sandbox_profile(worktree.path(), run_dir.path(), false).unwrap();
+        assert!(offline.contains(&sandbox_path(&worktree.path().canonicalize().unwrap())));
+        assert!(offline.contains(&sandbox_path(&run_dir.path().canonicalize().unwrap())));
+        assert!(offline.contains("(deny network*)"));
+        let online = sandbox_profile(worktree.path(), run_dir.path(), true).unwrap();
+        assert!(online.contains("(allow network-outbound)"));
+    }
+
+    #[test]
+    fn real_sdk_assistant_blocks_produce_useful_bounded_milestones() {
+        let event = normalize_stream_line(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"path":"secret"}}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            event,
+            Some(RunEvent::Milestone {
+                summary: "Maki invoked Write".into()
+            })
+        );
+        let event = normalize_stream_line(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"finished safely"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            event,
+            Some(RunEvent::Milestone {
+                summary: "finished safely".into()
+            })
+        );
     }
 }

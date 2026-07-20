@@ -20,6 +20,6 @@ Repository-owned `.maki/skills` and `.mcp.json` configuration is hashed at enrol
 
 ## Diagnose and repair
 
-Use `maki_doctor` for packaged-binary checksums, independent Maki profile authentication, git, `gh`, state root, and platform. `MAKI_PROFILE` is an absolute profile directory with `data/` and optional `cache/`; only those stores are copied, while global configuration starts empty inside the environment-cleared run sandbox. Repair the narrow failing layer. The launcher must never download or compile at runtime.
+Use `maki_doctor` for packaged-binary checksums, independent Maki profile authentication, git, `gh`, state root, and platform. `MAKI_PROFILE` is an absolute profile directory with `data/`, `state/`, and optional `cache/`; only those stores are copied, while global configuration starts empty inside the environment-cleared run sandbox. Repair the narrow failing layer. The launcher must never download or compile at runtime.
 
 Unenrollment and cleanup are not MCP v1 mutations. Explain the external profile/worktree paths and request explicit approval before removing recoverable evidence.

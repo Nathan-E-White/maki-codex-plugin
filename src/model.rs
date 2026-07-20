@@ -17,14 +17,21 @@ pub struct CapabilitySet {
 impl CapabilitySet {
     pub fn read_only() -> Self {
         Self {
-            tools: BTreeSet::from(["read".into(), "search".into()]),
+            tools: BTreeSet::from(["Read".into(), "Glob".into(), "Grep".into()]),
             ..Self::default()
         }
     }
 
     pub fn read_write_no_network() -> Self {
         Self {
-            tools: BTreeSet::from(["read".into(), "search".into(), "edit".into()]),
+            tools: BTreeSet::from([
+                "Read".into(),
+                "Glob".into(),
+                "Grep".into(),
+                "Edit".into(),
+                "MultiEdit".into(),
+                "Write".into(),
+            ]),
             ..Self::default()
         }
     }

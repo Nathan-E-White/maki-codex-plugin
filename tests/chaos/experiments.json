@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "scope": "disposable temporary git repositories and deterministic fake Maki processes only",
+  "experiments": [
+    {
+      "id": "malformed-stream",
+      "fault": "emit invalid NDJSON then exit",
+      "timeout_seconds": 10,
+      "hypothesis": "the run reaches failed and records no handoff",
+      "recovery": "temporary repository and worker process are dropped"
+    },
+    {
+      "id": "host-loss-resume",
+      "fault": "continue emitting milestones after the one-second host lease expires",
+      "timeout_seconds": 15,
+      "hypothesis": "the worker stops at paused_host_lost and a persisted-session resume completes",
+      "recovery": "resume uses the same worktree and session identity"
+    },
+    {
+      "id": "cancel-before-publish",
+      "fault": "write the cancellation marker while a slow worker is active",
+      "timeout_seconds": 10,
+      "hypothesis": "the worker terminates cancelled with no evidence handoff or publish",
+      "recovery": "child process is killed and recoverable worktree remains"
+    }
+  ]
+}

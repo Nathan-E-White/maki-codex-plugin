@@ -49,26 +49,40 @@ fn profile_check(plugin_root: &Path) -> Check {
             detail: "MAKI_PROFILE must be an absolute directory".into(),
         };
     }
+    let auth_dir = profile.join("state/maki/auth");
+    let credential_count = std::fs::read_dir(&auth_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().and_then(|value| value.to_str()) == Some("json"))
+        .count();
+    if credential_count == 0 {
+        return Check {
+            name: "provider_profile".into(),
+            ok: false,
+            detail: format!("no provider credentials under {}", auth_dir.display()),
+        };
+    }
     let output = Command::new(plugin_root.join("bin/maki-darwin-arm64"))
-        .args(["auth", "status"])
+        .args(["models"])
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HOME", profile.join("home"))
         .env("XDG_CONFIG_HOME", profile.join("config"))
         .env("XDG_DATA_HOME", profile.join("data"))
+        .env("XDG_STATE_HOME", profile.join("state"))
         .env("XDG_CACHE_HOME", profile.join("cache"))
         .output();
     match output {
         Ok(output) => Check {
             name: "provider_profile".into(),
             ok: output.status.success(),
-            detail: String::from_utf8_lossy(if output.status.success() {
-                &output.stdout
+            detail: if output.status.success() {
+                format!("{credential_count} provider credential file(s); model catalog ready")
             } else {
-                &output.stderr
-            })
-            .trim()
-            .into(),
+                String::from_utf8_lossy(&output.stderr).trim().into()
+            },
         },
         Err(error) => Check {
             name: "provider_profile".into(),

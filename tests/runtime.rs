@@ -4,7 +4,8 @@ use maki_codex::{
     enrollment::{EnrollmentPlan, EnrollmentStore, observed_repository_identity},
     gate::{ProjectPolicy, audit_repository_authority, digest_repository_maki},
     ledger::{RunLedger, redact},
-    model::{CapabilitySet, RunEvent},
+    model::{CapabilitySet, ExecutionCapsule, RunEvent},
+    state::{RunRecord, RunStore, default_state_root, ensure_hmac_key},
     supervisor::RunPermitPool,
     worker::normalize_stream_line,
 };
@@ -19,6 +20,50 @@ fn git_init(path: &std::path::Path) {
         .current_dir(path)
         .status()
         .unwrap();
+}
+
+#[test]
+fn state_root_honors_explicit_override() {
+    let root = tempdir().unwrap();
+    unsafe { std::env::set_var("MAKI_CODEX_STATE_ROOT", root.path()) };
+    assert_eq!(default_state_root().unwrap(), root.path());
+    unsafe { std::env::remove_var("MAKI_CODEX_STATE_ROOT") };
+}
+
+#[test]
+fn hmac_key_is_private_durable_and_not_a_known_constant() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempdir().unwrap();
+    let first = ensure_hmac_key(root.path()).unwrap();
+    let second = ensure_hmac_key(root.path()).unwrap();
+    assert_eq!(first, second);
+    assert_ne!(first, [0; 32]);
+    assert_ne!(first, [1; 32]);
+    let metadata = std::fs::metadata(root.path().join("hmac.key")).unwrap();
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn run_store_lists_and_reloads_persisted_records() {
+    let root = tempdir().unwrap();
+    let store = RunStore::new(root.path());
+    assert!(store.list().unwrap().is_empty());
+
+    let project = tempdir().unwrap();
+    let capsule = ExecutionCapsule::fixture(project.path(), Utc::now(), Utc::now());
+    let record = RunRecord::new(capsule);
+    store.create(&record).unwrap();
+
+    let listed = store.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, record.id);
+    assert_eq!(store.load(record.id).unwrap().session_id, record.session_id);
+    assert!(
+        store
+            .record_path(record.id)
+            .starts_with(root.path().join("runs"))
+    );
 }
 
 #[test]
@@ -65,6 +110,25 @@ fn repository_authority_allows_only_enrolled_skills_and_mcps() {
     );
 
     std::fs::remove_file(project.path().join(".maki/rules.md")).unwrap();
+    std::fs::create_dir_all(project.path().join(".maki/skills/unapproved")).unwrap();
+    std::fs::write(
+        project.path().join(".maki/skills/unapproved/SKILL.md"),
+        "not enrolled",
+    )
+    .unwrap();
+    assert!(audit_repository_authority(project.path(), &skills, &mcps).is_err());
+    std::fs::remove_dir_all(project.path().join(".maki/skills/unapproved")).unwrap();
+    std::fs::create_dir_all(project.path().join(".maki/commands")).unwrap();
+    assert!(audit_repository_authority(project.path(), &skills, &mcps).is_err());
+    std::fs::remove_dir_all(project.path().join(".maki/commands")).unwrap();
+    std::fs::create_dir_all(project.path().join(".maki/commands/approved")).unwrap();
+    std::fs::write(
+        project.path().join(".maki/commands/approved/run.md"),
+        "not a skill",
+    )
+    .unwrap();
+    assert!(audit_repository_authority(project.path(), &skills, &mcps).is_err());
+    std::fs::remove_dir_all(project.path().join(".maki/commands")).unwrap();
     assert!(audit_repository_authority(project.path(), &skills, &BTreeSet::new()).is_err());
 }
 

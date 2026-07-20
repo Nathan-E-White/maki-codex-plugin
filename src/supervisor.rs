@@ -99,7 +99,6 @@ pub fn reduce_state(state: RunState, event: &RunEvent) -> RunState {
             Planned | Starting | Running | NeedsInput | PausedHostLost | PausedBudget,
             RunEvent::Cancelled,
         ) => RunState::Cancelled,
-        (_, RunEvent::Milestone { .. }) => state,
         _ => state,
     }
 }

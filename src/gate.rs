@@ -23,14 +23,10 @@ pub fn canonical_project_root(
         );
     }
     anyhow::ensure!(
-        canonical.join(".git").exists() || is_git_worktree(&canonical),
+        canonical.join(".git").exists(),
         "project is not a git repository"
     );
     Ok(canonical)
-}
-
-fn is_git_worktree(path: &Path) -> bool {
-    path.join(".git").is_file()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

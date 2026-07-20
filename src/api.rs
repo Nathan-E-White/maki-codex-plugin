@@ -209,6 +209,25 @@ impl MakiServer {
             "MAKI_PROFILE must be an absolute directory"
         );
         let maki = self.plugin_root.join("bin/maki-darwin-arm64");
+        let provider = requested_model
+            .split_once('/')
+            .map(|(provider, _)| provider)
+            .ok_or_else(|| anyhow::anyhow!("requested model must include provider/model"))?;
+        let credential = profile
+            .join("state/maki/auth")
+            .join(format!("{provider}.json"));
+        anyhow::ensure!(
+            credential.is_file(),
+            "requested provider is not authenticated in MAKI_PROFILE"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            anyhow::ensure!(
+                credential.metadata()?.permissions().mode() & 0o077 == 0,
+                "Maki provider credential permissions are too broad"
+            );
+        }
         let configure = |command: &mut Command| {
             command
                 .env_clear()
@@ -216,23 +235,18 @@ impl MakiServer {
                 .env("HOME", profile.join("home"))
                 .env("XDG_CONFIG_HOME", profile.join("config"))
                 .env("XDG_DATA_HOME", profile.join("data"))
+                .env("XDG_STATE_HOME", profile.join("state"))
                 .env("XDG_CACHE_HOME", profile.join("cache"));
         };
-        let mut auth_command = Command::new(&maki);
-        auth_command.args(["auth", "status"]);
-        configure(&mut auth_command);
-        let auth = auth_command.output()?;
-        anyhow::ensure!(
-            auth.status.success(),
-            "Maki provider authentication is not ready"
-        );
         let mut models_command = Command::new(&maki);
         models_command.arg("models");
         configure(&mut models_command);
         let models = models_command.output()?;
         anyhow::ensure!(
             models.status.success()
-                && String::from_utf8_lossy(&models.stdout).contains(requested_model),
+                && String::from_utf8_lossy(&models.stdout)
+                    .lines()
+                    .any(|model| model.trim() == requested_model),
             "requested model is unavailable in the selected Maki profile"
         );
         Ok(())

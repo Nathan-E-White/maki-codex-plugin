@@ -73,7 +73,7 @@ async fn fake_maki_covers_completion_malformed_stream_and_host_loss() {
     let state = tempdir().unwrap();
     let successful = fake(
         &state.path().join("fake-success"),
-        "read -r input\nprint -r -- '{\"type\":\"assistant\",\"message\":{\"content\":\"editing\"}}'\ntouch generated.txt\nprint -r -- '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'",
+        "read -r input\nprint -r -- '{\"type\":\"assistant\",\"message\":{\"content\":\"editing\"}}'\ntouch generated.txt\nprint -r -- '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'\nsleep 4",
     );
     let store = RunStore::new(state.path());
     let success_record = record(repo.path(), state.path(), "success");
