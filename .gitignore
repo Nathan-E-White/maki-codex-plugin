@@ -4,4 +4,3 @@
 .idea
 .local/
 mutants.out*/
-src/gitter.rs
