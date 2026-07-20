@@ -1,0 +1,16 @@
+{
+  "name": "maki",
+  "version": "0.4.1",
+  "repository": "https://github.com/tontinton/maki",
+  "source_commit": "d5fba11fd85b48f21c519c08a3f9a1e379b9bc4a",
+  "source_ref": "refs/tags/v0.4.1",
+  "binary": "bin/maki-darwin-arm64",
+  "target": "aarch64-apple-darwin",
+  "sha256": "03fe885962fc77a8270190691393ddcc1048dd269ad1242b9205eabbbfe0e34a",
+  "build_command": "cargo build --release --locked",
+  "rustc": "1.96.0 (ac68faa20 2026-05-25)",
+  "cargo": "1.96.0 (30a34c682 2026-05-25)",
+  "minimum_rust": "1.88",
+  "built_at": "2026-07-19T10:03:00-05:00",
+  "license": "MIT"
+}

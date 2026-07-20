@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.88"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --all-targets --all-features
+      - run: |
+          for binary in bin/maki-darwin-arm64 bin/maki-codex-darwin-arm64; do
+            expected=$(awk '{print $1}' "$binary.sha256")
+            actual=$(shasum -a 256 "$binary" | awk '{print $1}')
+            test "$actual" = "$expected"
+          done
+      - run: bin/maki-darwin-arm64 --version | grep -q '0.4.1'
+

@@ -1,20 +1,31 @@
 {
   "name": "maki",
   "version": "0.1.0",
-  "description": "Maki plugin",
+  "description": "Guarded background coding delegation to a pinned Maki binary, with sealed authority, leased workers, deterministic evidence, and draft-PR handoffs.",
   "author": {
-    "name": "Local developer"
+    "name": "Nathan E White",
+    "url": "https://github.com/Nathan-E-White"
   },
+  "homepage": "https://github.com/tontinton/maki",
+  "repository": "https://github.com/Nathan-E-White/maki-codex-plugin",
+  "keywords": ["maki", "delegation", "background-agent", "mcp", "codex"],
   "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Maki",
-    "shortDescription": "Use Maki in Codex.",
-    "longDescription": "Maki adds a local Codex plugin scaffold.",
-    "developerName": "Local developer",
+    "shortDescription": "Delegate sealed coding runs to Maki and return verified draft PRs.",
+    "longDescription": "A macOS arm64 Codex plugin that packages Maki v0.4.1 behind a Rust STDIO MCP harness. It enrolls projects externally, seals request-bound authority, leases detached worktree workers, captures evidence, and lets the harness publish verified draft PRs.",
+    "developerName": "Nathan E White",
     "category": "Productivity",
-    "capabilities": [],
-    "defaultPrompt": "Help me use Maki."
-  },
-  "mcpServers": "./.mcp.json",
-  "apps": "./.app.json"
+    "capabilities": ["Interactive", "Write", "Enterprise"],
+    "defaultPrompt": [
+      "Check whether this project is ready for guarded Maki delegation.",
+      "Delegate this well-defined issue to Maki and wait for the verified handoff.",
+      "Show the evidence and draft PR from my latest Maki run."
+    ],
+    "brandColor": "#147D78",
+    "composerIcon": "./assets/composer-icon.png",
+    "logo": "./assets/logo.png",
+    "screenshots": ["./assets/maki-widescreen.png", "./assets/brand/maki-console.png"]
+  }
 }

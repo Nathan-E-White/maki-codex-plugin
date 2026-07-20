@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maki Run Console</title>
+<style>
+  :root{color-scheme:dark;--ink:#0a1420;--panel:#122536;--teal:#58d6c7;--coral:#ff796c;--cream:#f6e8c8;--muted:#91a8b9}
+  *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#24485b,var(--ink) 55%);color:var(--cream);font:14px/1.45 ui-sans-serif,system-ui;padding:18px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:16px}.mark{width:42px;height:42px;border:4px solid var(--cream);border-radius:50%;display:grid;place-items:center;background:var(--coral);color:var(--ink);font-weight:900}.sub{color:var(--muted)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.card{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid #315064;border-radius:14px;padding:14px;box-shadow:0 12px 32px #0005}.label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.12em}.value{font-size:20px;margin-top:5px}.ok{color:var(--teal)}.attention{color:var(--coral)}
+  #milestones{grid-column:1/-1}.track{height:7px;background:#07111a;border-radius:7px;overflow:hidden;margin:10px 0}.fill{width:0;height:100%;background:linear-gradient(90deg,var(--teal),var(--coral));transition:width .2s}.event{padding:8px 0;border-top:1px solid #294354}.menu{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.chip{border:1px solid #37556a;border-radius:999px;padding:4px 8px;color:var(--muted)}
+</style>
+<header><div class="mark">巻</div><div><h2 style="margin:0">Maki Run Console</h2><div class="sub">Guarded delegation workshop</div></div></header>
+<main class="grid">
+  <section class="card"><div class="label">Enrollment</div><div id="enrollment" class="value">Not selected</div></section>
+  <section class="card"><div class="label">Run state</div><div id="state" class="value">Idle</div></section>
+  <section class="card"><div class="label">Budget</div><div id="budget" class="value">45m · 30 turns</div></section>
+  <section class="card"><div class="label">Evidence & publishing</div><div id="evidence" class="value">Awaiting run</div></section>
+  <section id="milestones" class="card"><div class="label">Milestones and attention</div><div class="track"><div id="progress" class="fill"></div></div><div id="events" class="sub">Milestones stay here; only questions, failures, and terminal results request attention.</div><div id="menu" class="menu"></div></section>
+</main>
+<script>
+const operations=__MAKI_MENU__;
+document.querySelector('#menu').innerHTML=operations.map(x=>`<span class="chip">${x.label}</span>`).join('');
+function render(payload){const d=payload?.data??payload??{};const run=d.run??d; if(run.state){state.textContent=run.state;state.className='value '+(['failed','needs_input'].includes(run.state)?'attention':'ok')} if(run.capsule){enrollment.textContent=run.capsule.repository_identity;budget.textContent=`${Math.round(run.capsule.max_seconds/60)}m · ${run.capsule.max_turns} turns`} if(run.handoff){evidence.textContent=run.handoff.draft_pr_url?'Verified draft PR':'Evidence verified';evidence.className='value ok'} if(run.last_event){events.textContent=JSON.stringify(run.last_event);progress.style.width=run.state==='completed'?'100%':'55%'}}
+window.addEventListener('message',e=>{if(e.data?.toolResult)render(e.data.toolResult)});window.makiRender=render;
+</script>
+</html>

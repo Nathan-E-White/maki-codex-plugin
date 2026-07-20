@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "run_dir": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet",
+  "spritesheet": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet/spritesheet.webp",
+  "validation": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet/qa/validation.json",
+  "contact_sheet": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet/qa/contact-sheet.png",
+  "review": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet/qa/review.json",
+  "package": "/Users/nathanwhite/Software-Development/codex-skills-plugins/plugins/maki/assets/pet"
+}

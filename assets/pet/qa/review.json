@@ -1,0 +1,962 @@
+{
+  "ok": true,
+  "frames_root": "/private/tmp/maki-pet-frames-final",
+  "errors": [],
+  "warnings": [],
+  "rows": [
+    {
+      "state": "idle",
+      "expected_frames": 6,
+      "actual_frames": 6,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/idle/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23840,
+          "bbox": [
+            15,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/idle/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23887,
+          "bbox": [
+            14,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/idle/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23822,
+          "bbox": [
+            15,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/idle/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23852,
+          "bbox": [
+            15,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/idle/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23364,
+          "bbox": [
+            16,
+            5,
+            175,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/idle/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23775,
+          "bbox": [
+            15,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "running-right",
+      "expected_frames": 8,
+      "actual_frames": 8,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21656,
+          "bbox": [
+            19,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21049,
+          "bbox": [
+            15,
+            6,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21816,
+          "bbox": [
+            21,
+            5,
+            170,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 20773,
+          "bbox": [
+            19,
+            5,
+            174,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21571,
+          "bbox": [
+            21,
+            6,
+            170,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21564,
+          "bbox": [
+            23,
+            6,
+            168,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 6,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/06.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21239,
+          "bbox": [
+            15,
+            5,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 7,
+          "file": "/private/tmp/maki-pet-frames-final/running-right/07.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21243,
+          "bbox": [
+            14,
+            5,
+            178,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "running-left",
+      "expected_frames": 8,
+      "actual_frames": 8,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21656,
+          "bbox": [
+            19,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21049,
+          "bbox": [
+            15,
+            6,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21816,
+          "bbox": [
+            21,
+            5,
+            170,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 20773,
+          "bbox": [
+            18,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21571,
+          "bbox": [
+            21,
+            6,
+            170,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21564,
+          "bbox": [
+            23,
+            6,
+            168,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 6,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/06.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21239,
+          "bbox": [
+            16,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 7,
+          "file": "/private/tmp/maki-pet-frames-final/running-left/07.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21243,
+          "bbox": [
+            14,
+            5,
+            178,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "waving",
+      "expected_frames": 4,
+      "actual_frames": 4,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/waving/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24535,
+          "bbox": [
+            12,
+            5,
+            179,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/waving/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24521,
+          "bbox": [
+            9,
+            5,
+            183,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/waving/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24480,
+          "bbox": [
+            11,
+            5,
+            181,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/waving/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24365,
+          "bbox": [
+            13,
+            5,
+            179,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "jumping",
+      "expected_frames": 5,
+      "actual_frames": 5,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/jumping/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 25067,
+          "bbox": [
+            5,
+            13,
+            187,
+            195
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/jumping/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21514,
+          "bbox": [
+            5,
+            12,
+            187,
+            195
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/jumping/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24206,
+          "bbox": [
+            5,
+            7,
+            187,
+            201
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/jumping/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21674,
+          "bbox": [
+            5,
+            10,
+            186,
+            198
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/jumping/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 25206,
+          "bbox": [
+            13,
+            5,
+            179,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "failed",
+      "expected_frames": 8,
+      "actual_frames": 8,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/failed/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23817,
+          "bbox": [
+            14,
+            5,
+            177,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/failed/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23700,
+          "bbox": [
+            20,
+            5,
+            172,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/failed/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24052,
+          "bbox": [
+            18,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/failed/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24454,
+          "bbox": [
+            20,
+            5,
+            171,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/failed/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 26418,
+          "bbox": [
+            16,
+            5,
+            175,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/failed/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 25110,
+          "bbox": [
+            21,
+            5,
+            170,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 6,
+          "file": "/private/tmp/maki-pet-frames-final/failed/06.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23916,
+          "bbox": [
+            16,
+            5,
+            175,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 7,
+          "file": "/private/tmp/maki-pet-frames-final/failed/07.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23671,
+          "bbox": [
+            17,
+            6,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "waiting",
+      "expected_frames": 6,
+      "actual_frames": 6,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23884,
+          "bbox": [
+            15,
+            5,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 21391,
+          "bbox": [
+            5,
+            11,
+            187,
+            197
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 22849,
+          "bbox": [
+            25,
+            5,
+            166,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23614,
+          "bbox": [
+            17,
+            5,
+            174,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 22115,
+          "bbox": [
+            6,
+            9,
+            187,
+            199
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/waiting/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23441,
+          "bbox": [
+            17,
+            5,
+            175,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "running",
+      "expected_frames": 6,
+      "actual_frames": 6,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/running/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 22999,
+          "bbox": [
+            23,
+            5,
+            168,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/running/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23227,
+          "bbox": [
+            24,
+            5,
+            167,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/running/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23834,
+          "bbox": [
+            17,
+            5,
+            175,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/running/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23454,
+          "bbox": [
+            23,
+            5,
+            169,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/running/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23253,
+          "bbox": [
+            20,
+            5,
+            171,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/running/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23312,
+          "bbox": [
+            19,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    },
+    {
+      "state": "review",
+      "expected_frames": 6,
+      "actual_frames": 6,
+      "extraction_method": "components",
+      "ok": true,
+      "errors": [],
+      "warnings": [],
+      "frames": [
+        {
+          "index": 0,
+          "file": "/private/tmp/maki-pet-frames-final/review/00.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 24249,
+          "bbox": [
+            13,
+            5,
+            178,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 1,
+          "file": "/private/tmp/maki-pet-frames-final/review/01.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23782,
+          "bbox": [
+            19,
+            5,
+            173,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 2,
+          "file": "/private/tmp/maki-pet-frames-final/review/02.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 22750,
+          "bbox": [
+            18,
+            5,
+            174,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 3,
+          "file": "/private/tmp/maki-pet-frames-final/review/03.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 22289,
+          "bbox": [
+            27,
+            5,
+            164,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 4,
+          "file": "/private/tmp/maki-pet-frames-final/review/04.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23531,
+          "bbox": [
+            16,
+            5,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        },
+        {
+          "index": 5,
+          "file": "/private/tmp/maki-pet-frames-final/review/05.png",
+          "width": 192,
+          "height": 208,
+          "nontransparent_pixels": 23597,
+          "bbox": [
+            15,
+            5,
+            176,
+            203
+          ],
+          "edge_pixels": 0,
+          "chroma_adjacent_pixels": 0
+        }
+      ]
+    }
+  ]
+}
