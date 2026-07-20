@@ -49,6 +49,10 @@ pub fn validate_delegation(
         Some(&policy.root),
     )?;
     anyhow::ensure!(
+        Path::new(&capsule.canonical_project_path) == root,
+        "capsule project path is not canonical"
+    );
+    anyhow::ensure!(
         root == policy.root.canonicalize()?,
         "capsule project differs from enrollment"
     );

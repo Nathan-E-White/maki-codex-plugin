@@ -21,3 +21,13 @@ cargo mutants \
   --timeout 90 \
   --jobs 4 \
   --all-features
+
+cargo mutants \
+  --file 'src/worker.rs' \
+  --file 'src/api.rs' \
+  --file 'src/doctor.rs' \
+  --file 'src/publisher.rs' \
+  -F 'sandbox_profile|permission_allowed|write_permission_profile|verify_model_ready|profile_check|publish_draft|commit_verified|finalize_success|prepare_profile' \
+  --timeout 90 \
+  --jobs 4 \
+  --all-features

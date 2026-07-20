@@ -112,6 +112,12 @@ fn delegation_gate_cannot_be_bypassed_wholesale() {
         .status()
         .unwrap();
     let mut capsule = capsule(repo.path());
+    capsule.canonical_project_path = repo
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     capsule.repository_identity = "fixture/repository".into();
     capsule.requested_checks = vec!["cargo test".into()];
     capsule.capabilities.bash.insert("cargo test".into());

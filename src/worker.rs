@@ -163,6 +163,7 @@ pub async fn run_detached(
             .capabilities
             .network
             .contains("unrestricted-child-network"),
+        Some(&maki_binary),
     )?;
     std::fs::create_dir_all(run_dir.join("tmp"))?;
     let mut command = if is_fake {
@@ -510,11 +511,24 @@ fn append_redacted_stream_line(path: &Path, line: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn sandbox_profile(worktree: &Path, run_dir: &Path, allow_network: bool) -> anyhow::Result<String> {
+fn sandbox_profile(
+    worktree: &Path,
+    run_dir: &Path,
+    allow_network: bool,
+    executable: Option<&Path>,
+) -> anyhow::Result<String> {
     let worktree = worktree.canonicalize()?;
     let run_dir = run_dir.canonicalize()?;
+    let executable_rule = executable
+        .map(Path::canonicalize)
+        .transpose()?
+        .map(|path| format!(" (literal \"{}\")", sandbox_path(&path)))
+        .unwrap_or_default();
     Ok(format!(
-        "(version 1) (deny default) (import \"system.sb\") (allow file-read*) (allow process*) (allow sysctl-read) (allow mach-lookup) {} (allow file-write* (subpath \"{}\") (subpath \"{}\"))",
+        "(version 1) (deny default) (import \"system.sb\") (allow file-read* (subpath \"{}\") (subpath \"{}\"){} (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library\") (subpath \"/private/etc\") (subpath \"/dev\") (subpath \"/opt/homebrew\")) (allow process*) (allow sysctl-read) (allow mach-lookup) {} (allow file-write* (subpath \"{}\") (subpath \"{}\"))",
+        sandbox_path(&worktree),
+        sandbox_path(&run_dir),
+        executable_rule,
         if allow_network {
             "(allow network-outbound)"
         } else {
@@ -795,7 +809,7 @@ fn finalize_success(
     });
     let mut checks = Vec::new();
     for requested in &record.capsule.requested_checks {
-        let profile = sandbox_profile(worktree, run_dir, false)?;
+        let profile = sandbox_profile(worktree, run_dir, false, None)?;
         #[cfg(debug_assertions)]
         let injected_fake = std::env::var_os("MAKI_CODEX_MAKI_BIN").is_some();
         #[cfg(not(debug_assertions))]
@@ -828,7 +842,7 @@ fn finalize_success(
         );
         checks.push(CheckEvidence {
             command: requested.clone(),
-            exit_code: output.status.code().unwrap_or(-1),
+            exit_code: output.status.code().unwrap_or(1),
             output_digest: hex::encode(Sha256::digest(evidence_bytes)),
         });
     }
@@ -844,18 +858,7 @@ fn finalize_success(
                 .any(|needle| text.contains(needle))
         })
     });
-    let remote = std::process::Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .current_dir(worktree)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|value| value.trim().to_owned())
-        .filter(|value| {
-            normalize_github_remote(value).as_deref()
-                == Some(record.capsule.repository_identity.as_str())
-        });
+    let remote = matching_github_remote(worktree, &record.capsule.repository_identity);
     if record.capsule.capabilities.may_publish_draft_pr {
         let auth = std::process::Command::new("gh")
             .args(["auth", "status"])
@@ -918,6 +921,18 @@ fn finalize_success(
             &evidence,
         )
     }
+}
+
+fn matching_github_remote(worktree: &Path, repository_identity: &str) -> Option<String> {
+    std::process::Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .current_dir(worktree)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| normalize_github_remote(value).as_deref() == Some(repository_identity))
 }
 
 fn git_nul_paths(worktree: &Path, args: &[&str]) -> anyhow::Result<Vec<std::path::PathBuf>> {
@@ -1025,7 +1040,51 @@ fn transition(
 mod tests {
     use super::*;
     use chrono::Utc;
+    use std::sync::Mutex;
     use tempfile::tempdir;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn git_test(cwd: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    fn finalization_record(repo: &Path, run_dir: &Path) -> crate::state::RunRecord {
+        let now = Utc::now();
+        let mut capsule =
+            crate::model::ExecutionCapsule::fixture(repo, now, now + chrono::Duration::minutes(15));
+        capsule.base_commit = git_test(repo, &["rev-parse", "HEAD"]);
+        capsule.requested_checks = vec!["true".into()];
+        capsule.worktree.path = repo.to_string_lossy().into_owned();
+        capsule.worktree.branch = "codex/maki/finalization-test".into();
+        std::fs::create_dir_all(run_dir.join("tmp")).unwrap();
+        crate::state::RunRecord::new(capsule)
+    }
+
+    fn finalization_repo() -> tempfile::TempDir {
+        let repo = tempdir().unwrap();
+        git_test(repo.path(), &["init", "-q"]);
+        git_test(
+            repo.path(),
+            &["config", "user.email", "finalize@example.invalid"],
+        );
+        git_test(repo.path(), &["config", "user.name", "Finalize Test"]);
+        git_test(repo.path(), &["config", "commit.gpgsign", "false"]);
+        std::fs::write(repo.path().join("README.md"), "base\n").unwrap();
+        git_test(repo.path(), &["add", "README.md"]);
+        git_test(repo.path(), &["commit", "-q", "-m", "base"]);
+        repo
+    }
 
     #[test]
     fn permission_gate_checks_arguments_not_only_tool_names() {
@@ -1101,6 +1160,39 @@ mod tests {
             "mcp__github__issue_read",
             &serde_json::json!({"issue":7})
         ));
+        let mut confined = capsule.clone();
+        confined
+            .capabilities
+            .network
+            .remove("unrestricted-child-network");
+        assert!(!permission_allowed(
+            &confined,
+            worktree.path(),
+            "mcp__github__issue_read",
+            &serde_json::json!({"issue":7})
+        ));
+        for tool in ["CodeExecution", "code_execution", "Task"] {
+            capsule.capabilities.tools.insert(tool.into());
+            confined.capabilities.tools.insert(tool.into());
+            assert!(permission_allowed(
+                &capsule,
+                worktree.path(),
+                tool,
+                &serde_json::json!({"path":"src/lib.rs"})
+            ));
+            assert!(!permission_allowed(
+                &capsule,
+                worktree.path(),
+                tool,
+                &serde_json::json!({"path":outside.path()})
+            ));
+            assert!(!permission_allowed(
+                &confined,
+                worktree.path(),
+                tool,
+                &serde_json::json!({"path":"src/lib.rs"})
+            ));
+        }
     }
 
     #[test]
@@ -1129,12 +1221,14 @@ mod tests {
             now + chrono::Duration::minutes(15),
         );
         capsule.capabilities.tools = ["Bash".into(), "Question".into()].into_iter().collect();
-        capsule.capabilities.bash = ["cargo test --all".into()].into_iter().collect();
+        capsule.capabilities.bash = ["cargo test --all".into(), "cargo clippy".into()]
+            .into_iter()
+            .collect();
         write_permission_profile(xdg.path(), &capsule).unwrap();
         let profile =
             std::fs::read_to_string(xdg.path().join("config/maki/permissions.toml")).unwrap();
         assert!(profile.starts_with("default = \"prompt\""));
-        assert!(profile.contains("allow = [\"cargo test --all\"]"));
+        assert!(profile.contains("allow = [\"cargo clippy\", \"cargo test --all\"]"));
         assert!(profile.contains("[question]\ndefault = \"prompt\""));
         assert!(!preapproved_core_tools(&capsule.capabilities.tools).contains("Bash"));
     }
@@ -1143,12 +1237,91 @@ mod tests {
     fn sandbox_policy_uses_canonical_roots_and_explicit_network_authority() {
         let worktree = tempdir().unwrap();
         let run_dir = tempdir().unwrap();
-        let offline = sandbox_profile(worktree.path(), run_dir.path(), false).unwrap();
+        let offline = sandbox_profile(worktree.path(), run_dir.path(), false, None).unwrap();
         assert!(offline.contains(&sandbox_path(&worktree.path().canonicalize().unwrap())));
         assert!(offline.contains(&sandbox_path(&run_dir.path().canonicalize().unwrap())));
         assert!(offline.contains("(deny network*)"));
-        let online = sandbox_profile(worktree.path(), run_dir.path(), true).unwrap();
+        let online = sandbox_profile(worktree.path(), run_dir.path(), true, None).unwrap();
         assert!(online.contains("(allow network-outbound)"));
+    }
+
+    #[test]
+    fn profile_copy_isolated_complete_and_required_for_resume() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let source = tempdir().unwrap();
+        for directory in ["data", "state", "cache"] {
+            std::fs::create_dir_all(source.path().join(directory)).unwrap();
+            std::fs::write(source.path().join(directory).join("marker"), directory).unwrap();
+        }
+        let target = tempdir().unwrap();
+        let xdg = target.path().join("xdg");
+        unsafe { std::env::set_var("MAKI_PROFILE", source.path()) };
+        prepare_profile(&xdg, false).unwrap();
+        unsafe { std::env::remove_var("MAKI_PROFILE") };
+        for directory in ["data", "state", "cache"] {
+            assert_eq!(
+                std::fs::read_to_string(xdg.join(directory).join("marker")).unwrap(),
+                directory
+            );
+        }
+        prepare_profile(&xdg, true).unwrap();
+        std::fs::remove_dir_all(xdg.join("state")).unwrap();
+        assert!(prepare_profile(&xdg, true).is_err());
+    }
+
+    #[test]
+    fn finalization_rejects_base_drift_symlinks_and_secrets_but_allows_deletion() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        unsafe { std::env::set_var("MAKI_CODEX_MAKI_BIN", "test") };
+
+        let repo = finalization_repo();
+        let run_dir = tempdir().unwrap();
+        let mut record = finalization_record(repo.path(), run_dir.path());
+        std::fs::write(repo.path().join("change.txt"), "safe\n").unwrap();
+        record.capsule.base_commit = "0000000000000000000000000000000000000000".into();
+        assert!(finalize_success(&record, run_dir.path(), repo.path()).is_err());
+
+        let repo = finalization_repo();
+        let run_dir = tempdir().unwrap();
+        let record = finalization_record(repo.path(), run_dir.path());
+        std::os::unix::fs::symlink(repo.path().join("README.md"), repo.path().join("escape"))
+            .unwrap();
+        assert!(finalize_success(&record, run_dir.path(), repo.path()).is_err());
+
+        let repo = finalization_repo();
+        std::fs::write(repo.path().join("victim.txt"), "remove me\n").unwrap();
+        git_test(repo.path(), &["add", "victim.txt"]);
+        git_test(repo.path(), &["commit", "-q", "-m", "victim"]);
+        let run_dir = tempdir().unwrap();
+        let record = finalization_record(repo.path(), run_dir.path());
+        std::fs::remove_file(repo.path().join("victim.txt")).unwrap();
+        assert!(finalize_success(&record, run_dir.path(), repo.path()).is_ok());
+
+        let repo = finalization_repo();
+        let run_dir = tempdir().unwrap();
+        let record = finalization_record(repo.path(), run_dir.path());
+        std::fs::write(repo.path().join("secret.txt"), "ghp_not-a-real-secret\n").unwrap();
+        assert!(finalize_success(&record, run_dir.path(), repo.path()).is_err());
+        unsafe { std::env::remove_var("MAKI_CODEX_MAKI_BIN") };
+    }
+
+    #[test]
+    fn github_remote_must_match_repository_identity_exactly() {
+        let repo = finalization_repo();
+        git_test(
+            repo.path(),
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/Owner/Repo.git",
+            ],
+        );
+        assert_eq!(
+            matching_github_remote(repo.path(), "owner/repo").as_deref(),
+            Some("https://github.com/Owner/Repo.git")
+        );
+        assert!(matching_github_remote(repo.path(), "owner/other").is_none());
     }
 
     #[test]
