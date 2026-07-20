@@ -3,3 +3,4 @@
 *.tmp
 .local/
 mutants.out*/
+src/gitter.rs
