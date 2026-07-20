@@ -2,6 +2,9 @@
 
 Maki delegates well-defined coding work to the pinned upstream Maki v0.4.1 binary through a guarded Rust STDIO MCP harness. The harness seals request-bound authority, creates an external git worktree, leases the detached worker to the supervising Codex task, verifies deterministic evidence, and owns the commit/push/draft-PR handoff.
 
+> [!CAUTION]
+> **Caveat emptor.** This plugin and its original harness code are currently **unlicensed**, experimental software. They are provided as-is, without warranties or guarantees. We make a reasonable effort to build a quality product, but users receive exactly as many guarantees as they paid for: none. Review [DISCLAIMER.md](DISCLAIMER.md) before installing or running it. The separately bundled upstream Maki binary remains subject to its own MIT license.
+
 ![Maki-roll mechanic workshop](assets/maki-widescreen.png)
 
 ## Safety boundary
@@ -14,7 +17,7 @@ The MCP server exposes planning, enrollment, run supervision, cancellation, and 
 
 - `bin/maki-darwin-arm64`: upstream v0.4.1 at `d5fba11fd85b48f21c519c08a3f9a1e379b9bc4a`.
 - `bin/maki-codex-darwin-arm64`: this Rust harness.
-- `vendor/maki`: upstream MIT license and build provenance.
+- `vendor/maki`: upstream Maki's MIT license and build provenance. That license applies to upstream Maki, not to this plugin's original code.
 - `skills`: router plus project, delegation, run, and review workflows.
 - `assets/pet`: complete 8×9 Codex pet package; it is not installed automatically.
 
