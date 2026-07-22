@@ -4,6 +4,7 @@ use crate::{
     model::{RunEvent, RunState},
     publisher::{SystemCommandRunner, commit_verified, publish_draft},
     state::RunStore,
+    supervisor::RunSupervisor,
 };
 use anyhow::Context;
 use serde_json::Value;
@@ -106,10 +107,14 @@ pub async fn run_detached(
     run_id: Uuid,
 ) -> anyhow::Result<()> {
     let store = RunStore::new(state_root);
+    let supervisor = RunSupervisor::new(store.clone());
     let mut record = store.load(run_id)?;
     let run_dir = store.run_dir(run_id);
     let ledger = RunLedger::new(run_dir.join("events.ndjson"));
     let resuming = matches!(record.last_event, Some(RunEvent::Resumed));
+    if !run_dir.join("lease").exists() {
+        supervisor.renew_lease(record.id, chrono::Utc::now())?;
+    }
     transition(&store, &ledger, &mut record, RunEvent::WorkerStarted)?;
 
     let worktree_path = std::path::PathBuf::from(&record.capsule.worktree.path);
@@ -259,7 +264,7 @@ pub async fn run_detached(
             transition(&store, &ledger, &mut record, RunEvent::BudgetPaused)?;
             return Ok(());
         }
-        if !lease_is_alive(&run_dir, started) {
+        if supervisor.lease_has_expired(record.id, chrono::Utc::now(), lease_seconds()) {
             child.kill().await.ok();
             transition(&store, &ledger, &mut record, RunEvent::LeaseExpired)?;
             return Ok(());
@@ -337,7 +342,11 @@ pub async fn run_detached(
                                 transition(&store, &ledger, &mut record, RunEvent::BudgetPaused)?;
                                 return Ok(());
                             }
-                            if !lease_is_alive(&run_dir, started) {
+                            if supervisor.lease_has_expired(
+                                record.id,
+                                chrono::Utc::now(),
+                                lease_seconds(),
+                            ) {
                                 child.kill().await.ok();
                                 transition(&store, &ledger, &mut record, RunEvent::LeaseExpired)?;
                                 return Ok(());
@@ -612,22 +621,15 @@ fn write_permission_profile(
     Ok(())
 }
 
-fn lease_is_alive(run_dir: &Path, started: std::time::Instant) -> bool {
+fn lease_seconds() -> i64 {
     #[cfg(debug_assertions)]
-    let lease_seconds = std::env::var("MAKI_CODEX_LEASE_SECONDS")
+    let seconds = std::env::var("MAKI_CODEX_LEASE_SECONDS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(30);
     #[cfg(not(debug_assertions))]
-    let lease_seconds = 30;
-    std::fs::read_to_string(run_dir.join("lease"))
-        .ok()
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value.trim()).ok())
-        .map(|at| {
-            chrono::Utc::now().signed_duration_since(at.with_timezone(&chrono::Utc))
-                <= chrono::Duration::seconds(lease_seconds as i64)
-        })
-        .unwrap_or_else(|| started.elapsed() <= std::time::Duration::from_secs(lease_seconds))
+    let seconds = 30;
+    seconds
 }
 
 fn prepare_profile(xdg: &Path, resuming: bool) -> anyhow::Result<()> {

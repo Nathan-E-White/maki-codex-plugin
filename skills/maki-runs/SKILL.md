@@ -5,7 +5,7 @@ description: Inspect, long-poll, answer, pause, resume, or cancel guarded Maki d
 
 # Maki Runs
 
-Use `maki_list_runs` to orient and `maki_get_run` for one snapshot. Prefer `maki_wait_run` for active work: it renews the local lease without invoking a model and returns on attention, pause, failure, cancellation, completion, or timeout.
+Use `maki_list_runs` to orient and `maki_get_run` for one snapshot. Prefer `maki_wait_run` for active work: the supervisor renews the persisted local lease without invoking a model and returns on attention, pause, failure, cancellation, completion, or timeout. A missed lease pauses the same durable run as `paused_host_lost`; it does not create a replacement run.
 
 ## Attention
 
@@ -19,4 +19,3 @@ Use `maki_answer_run` only for a bounded question already inside the capsule. It
 Host-loss and budget pauses must never consume more provider credits. Resume the persisted Maki session and retained worktree; do not start an unrelated replacement run.
 
 Call `maki_cancel_run` directly when the user asks to stop. Cancellation reduces authority and requires no sealed token. Evidence and worktrees remain recoverable.
-

@@ -114,6 +114,9 @@ impl RunStore {
     pub fn run_dir(&self, id: Uuid) -> PathBuf {
         self.runs().join(id.to_string())
     }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     pub fn record_path(&self, id: Uuid) -> PathBuf {
         self.run_dir(id).join("run.json")
     }

@@ -1,12 +1,12 @@
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use maki_codex::{
     catalog::{OPERATIONS, menu_projection},
     enrollment::{EnrollmentPlan, EnrollmentStore, observed_repository_identity},
     gate::{ProjectPolicy, audit_repository_authority, digest_repository_maki},
     ledger::{RunLedger, redact},
-    model::{CapabilitySet, ExecutionCapsule, RunEvent},
+    model::{CapabilitySet, ExecutionCapsule, RunEvent, RunState},
     state::{RunRecord, RunStore, default_state_root, ensure_hmac_key},
-    supervisor::RunPermitPool,
+    supervisor::{RunPermitPool, RunSupervisor},
     worker::normalize_stream_line,
 };
 use std::collections::BTreeSet;
@@ -142,6 +142,91 @@ fn run_pool_allows_one_per_project_and_two_global() {
     drop(a);
     assert!(pool.acquire("/c").is_ok());
     drop(b);
+}
+
+#[test]
+fn supervisor_persists_admission_and_launches_only_admitted_runs() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let now = Utc::now();
+    let first = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-a"),
+        now,
+        now + Duration::minutes(5),
+    );
+    let duplicate = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-a"),
+        now,
+        now + Duration::minutes(5),
+    );
+    let second = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-b"),
+        now,
+        now + Duration::minutes(5),
+    );
+    let third = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-c"),
+        now,
+        now + Duration::minutes(5),
+    );
+
+    let started = supervisor.start(first, |_| Ok(41)).unwrap();
+    assert_eq!(started.state, RunState::Starting);
+    assert_eq!(started.worker_pid, Some(41));
+    assert_eq!(
+        supervisor.runs().load(started.id).unwrap().worker_pid,
+        Some(41)
+    );
+    assert!(supervisor.start(duplicate, |_| Ok(42)).is_err());
+    supervisor.start(second, |_| Ok(43)).unwrap();
+    assert!(supervisor.start(third, |_| Ok(44)).is_err());
+}
+
+#[test]
+fn supervisor_renews_and_expires_the_persisted_host_lease() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let now = Utc::now();
+    let capsule = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-a"),
+        now,
+        now + Duration::minutes(5),
+    );
+    let started = supervisor.start(capsule, |_| Ok(41)).unwrap();
+    let mut running = supervisor.runs().load(started.id).unwrap();
+    running.apply(RunEvent::WorkerStarted);
+    supervisor.runs().save(&running).unwrap();
+
+    supervisor.renew_lease(started.id, now).unwrap();
+    assert!(supervisor.lease_is_alive(started.id, now + Duration::seconds(30), 30));
+    assert!(supervisor.lease_has_expired(started.id, now + Duration::seconds(31), 30));
+}
+
+#[test]
+fn supervisor_resume_rechecks_persisted_state_before_launching() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let now = Utc::now();
+    let capsule = ExecutionCapsule::fixture(
+        std::path::Path::new("/project-a"),
+        now,
+        now + Duration::minutes(5),
+    );
+    let started = supervisor.start(capsule, |_| Ok(41)).unwrap();
+    let mut paused = supervisor.runs().load(started.id).unwrap();
+    paused.apply(RunEvent::WorkerStarted);
+    paused.apply(RunEvent::LeaseExpired);
+    supervisor.runs().save(&paused).unwrap();
+    let stale_snapshot = paused.clone();
+
+    supervisor
+        .resume(paused.clone(), paused.capsule.clone(), |_| Ok(42))
+        .unwrap();
+    assert!(
+        supervisor
+            .resume(stale_snapshot.clone(), stale_snapshot.capsule, |_| Ok(43))
+            .is_err()
+    );
 }
 
 #[test]
