@@ -550,29 +550,10 @@ impl MakiServer {
         &self,
         Parameters(input): Parameters<AnswerParams>,
     ) -> Result<Json<DashboardOutput>, McpError> {
-        let lock = self.runs.lock_run(input.run_id).map_err(Self::fail)?;
-        let mut record = self.runs.load(input.run_id).map_err(Self::fail)?;
-        if record.state != RunState::NeedsInput {
-            return Err(Self::fail("run is not waiting for input"));
-        }
-        if record
-            .attention
-            .as_deref()
-            .is_some_and(|attention| attention.contains("resume capsule"))
-            || input.answer.contains("approve new permission")
-        {
-            return Err(Self::fail(
-                "permission expansion requires a new resume capsule",
-            ));
-        }
-        std::fs::write(
-            self.runs.run_dir(input.run_id).join("answer.json"),
-            serde_json::to_vec(&json!({"answer": input.answer})).map_err(Self::fail)?,
-        )
-        .map_err(Self::fail)?;
-        record.apply(RunEvent::Answered);
-        self.runs.save(&record).map_err(Self::fail)?;
-        FileExt::unlock(&lock).map_err(Self::fail)?;
+        let record = self
+            .supervisor()
+            .answer(input.run_id, &input.answer)
+            .map_err(Self::fail)?;
         self.output(record)
     }
 

@@ -63,6 +63,30 @@ impl RunSupervisor {
         self.launch(record, spawn_worker)
     }
 
+    pub fn answer(&self, run_id: uuid::Uuid, answer: &str) -> anyhow::Result<RunRecord> {
+        let _run_lock = self.runs.lock_run(run_id)?;
+        let mut record = self.runs.load(run_id)?;
+        anyhow::ensure!(
+            record.state == RunState::NeedsInput,
+            "run is not waiting for input"
+        );
+        anyhow::ensure!(
+            !record
+                .attention
+                .as_deref()
+                .is_some_and(|attention| attention.contains("resume capsule"))
+                && !answer.contains("approve new permission"),
+            "permission expansion requires a new resume capsule"
+        );
+        std::fs::write(
+            self.runs.run_dir(run_id).join("answer.json"),
+            serde_json::to_vec(&serde_json::json!({ "answer": answer }))?,
+        )?;
+        record.apply(RunEvent::Answered);
+        self.runs.save(&record)?;
+        Ok(record)
+    }
+
     fn launch(
         &self,
         mut record: RunRecord,

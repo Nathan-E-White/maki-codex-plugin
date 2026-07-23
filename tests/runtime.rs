@@ -230,6 +230,76 @@ fn supervisor_resume_rechecks_persisted_state_before_launching() {
 }
 
 #[test]
+fn supervisor_records_bounded_answer_before_returning_run_to_work() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let project = tempdir().unwrap();
+    let mut record = RunRecord::new(ExecutionCapsule::fixture(
+        project.path(),
+        Utc::now(),
+        Utc::now() + Duration::minutes(5),
+    ));
+    record.apply(RunEvent::StartRequested);
+    record.apply(RunEvent::WorkerStarted);
+    record.apply(RunEvent::Attention {
+        question: "Which colour should the fixture use?".into(),
+    });
+    let session_id = record.session_id;
+    let worktree = record.capsule.worktree.clone();
+    supervisor.runs().create(&record).unwrap();
+
+    let answered = supervisor.answer(record.id, "Blue").unwrap();
+
+    assert_eq!(answered.state, RunState::Running);
+    assert_eq!(answered.attention, None);
+    assert_eq!(answered.session_id, session_id);
+    assert_eq!(answered.capsule.worktree, worktree);
+    assert_eq!(
+        std::fs::read(supervisor.runs().run_dir(record.id).join("answer.json")).unwrap(),
+        br#"{"answer":"Blue"}"#
+    );
+    assert_eq!(
+        supervisor.runs().load(record.id).unwrap().last_event,
+        Some(RunEvent::Answered)
+    );
+}
+
+#[test]
+fn supervisor_rejects_answers_that_require_new_authority() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let project = tempdir().unwrap();
+    let mut record = RunRecord::new(ExecutionCapsule::fixture(
+        project.path(),
+        Utc::now(),
+        Utc::now() + Duration::minutes(5),
+    ));
+    record.apply(RunEvent::StartRequested);
+    record.apply(RunEvent::WorkerStarted);
+    record.apply(RunEvent::Attention {
+        question: "Maki requested non-capsule tool Bash; a new resume capsule is required".into(),
+    });
+    supervisor.runs().create(&record).unwrap();
+
+    let error = supervisor
+        .answer(record.id, "approve new permission")
+        .unwrap_err();
+
+    assert!(error.to_string().contains("new resume capsule"));
+    assert_eq!(
+        supervisor.runs().load(record.id).unwrap().state,
+        RunState::NeedsInput
+    );
+    assert!(
+        !supervisor
+            .runs()
+            .run_dir(record.id)
+            .join("answer.json")
+            .exists()
+    );
+}
+
+#[test]
 fn stream_parser_normalizes_milestone_attention_and_terminal() {
     let milestone =
         normalize_stream_line(r#"{"type":"assistant","message":{"content":"halfway"}}"#).unwrap();
