@@ -304,6 +304,7 @@ pub async fn run_detached(
                         .unwrap_or("unknown");
                     let input = raw.pointer("/request/input").unwrap_or(&Value::Null);
                     if !permission_allowed(&record.capsule, worktree, tool, input) {
+                        record.require_resume_capsule();
                         transition(
                             &store,
                             &ledger,

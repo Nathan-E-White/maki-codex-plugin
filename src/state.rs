@@ -66,6 +66,8 @@ pub struct RunRecord {
     pub session_id: Uuid,
     pub worker_pid: Option<u32>,
     pub attention: Option<String>,
+    #[serde(default)]
+    pub requires_resume_capsule: bool,
     pub handoff: Option<Handoff>,
 }
 
@@ -82,6 +84,7 @@ impl RunRecord {
             session_id: Uuid::new_v4(),
             worker_pid: None,
             attention: None,
+            requires_resume_capsule: false,
             handoff: None,
         }
     }
@@ -93,9 +96,14 @@ impl RunRecord {
         }
         if matches!(event, RunEvent::Answered | RunEvent::Resumed) {
             self.attention = None;
+            self.requires_resume_capsule = false;
         }
         self.last_event = Some(event);
         self.updated_at = Utc::now();
+    }
+
+    pub fn require_resume_capsule(&mut self) {
+        self.requires_resume_capsule = true;
     }
 }
 

@@ -55,6 +55,13 @@ impl RunSupervisor {
             ),
             "run is not resumable"
         );
+        anyhow::ensure!(
+            record.id == capsule.request_id
+                && record.capsule.repository_identity == capsule.repository_identity
+                && record.capsule.base_commit == capsule.base_commit
+                && record.capsule.worktree == capsule.worktree,
+            "resume capsule changes the run identity or worktree"
+        );
         let _admission_lock =
             self.admission_lock(&capsule.canonical_project_path, Some(record.id))?;
         record.capsule = capsule;
@@ -71,11 +78,7 @@ impl RunSupervisor {
             "run is not waiting for input"
         );
         anyhow::ensure!(
-            !record
-                .attention
-                .as_deref()
-                .is_some_and(|attention| attention.contains("resume capsule"))
-                && !answer.contains("approve new permission"),
+            !record.requires_resume_capsule,
             "permission expansion requires a new resume capsule"
         );
         std::fs::write(

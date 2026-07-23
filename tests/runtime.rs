@@ -277,13 +277,12 @@ fn supervisor_rejects_answers_that_require_new_authority() {
     record.apply(RunEvent::StartRequested);
     record.apply(RunEvent::WorkerStarted);
     record.apply(RunEvent::Attention {
-        question: "Maki requested non-capsule tool Bash; a new resume capsule is required".into(),
+        question: "Which release should be used?".into(),
     });
+    record.require_resume_capsule();
     supervisor.runs().create(&record).unwrap();
 
-    let error = supervisor
-        .answer(record.id, "approve new permission")
-        .unwrap_err();
+    let error = supervisor.answer(record.id, "Blue").unwrap_err();
 
     assert!(error.to_string().contains("new resume capsule"));
     assert_eq!(
@@ -296,6 +295,38 @@ fn supervisor_rejects_answers_that_require_new_authority() {
             .run_dir(record.id)
             .join("answer.json")
             .exists()
+    );
+}
+
+#[test]
+fn supervisor_resume_rejects_a_capsule_that_changes_the_worktree() {
+    let state = tempdir().unwrap();
+    let supervisor = RunSupervisor::new(RunStore::new(state.path()));
+    let project = tempdir().unwrap();
+    let mut record = RunRecord::new(ExecutionCapsule::fixture(
+        project.path(),
+        Utc::now(),
+        Utc::now() + Duration::minutes(5),
+    ));
+    record.apply(RunEvent::StartRequested);
+    record.apply(RunEvent::WorkerStarted);
+    record.apply(RunEvent::LeaseExpired);
+    supervisor.runs().create(&record).unwrap();
+    let mut resume_capsule = record.capsule.clone();
+    resume_capsule.worktree.path = project
+        .path()
+        .join("other-worktree")
+        .to_string_lossy()
+        .into();
+
+    let error = supervisor
+        .resume(record.clone(), resume_capsule, |_| Ok(42))
+        .unwrap_err();
+
+    assert!(error.to_string().contains("worktree"));
+    assert_eq!(
+        supervisor.runs().load(record.id).unwrap().state,
+        RunState::PausedHostLost
     );
 }
 
