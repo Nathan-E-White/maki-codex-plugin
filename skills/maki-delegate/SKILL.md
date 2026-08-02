@@ -24,8 +24,7 @@ No credentials belong in the capsule. Do not proxy Codex connectors into Maki.
 
 1. Call `maki_plan_delegation` with the enrollment ID and complete capsule.
 2. If readiness fails, report the exact mismatch; do not substitute model, provider, tools, or authority.
-3. Use the exact returned token once with `maki_start_run`.
+3. Use the exact returned token once with `maki_start_run`. The supervisor admits at most two active runs globally and one per canonical project; report either limit as a retryable admission result.
 4. Hand supervision to `maki-runs` and begin `maki_wait_run`.
 
 The explicit user implementation/delegation request plus enrolled policy authorizes startup. Do not insert a redundant confirmation unless the requested authority differs from enrollment.
-

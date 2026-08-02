@@ -2,6 +2,7 @@ use chrono::Utc;
 use maki_codex::{
     model::{ExecutionCapsule, RunEvent, RunState},
     state::{RunRecord, RunStore},
+    supervisor::RunSupervisor,
     worker::run_detached,
 };
 use std::{
@@ -176,15 +177,14 @@ async fn fake_maki_covers_completion_malformed_stream_and_host_loss() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    let mut waiting = store.load(question_record.id).unwrap();
+    let waiting = store.load(question_record.id).unwrap();
     assert_eq!(waiting.state, RunState::NeedsInput);
-    std::fs::write(
-        store.run_dir(question_record.id).join("answer.json"),
-        br#"{"answer":"Blue"}"#,
-    )
-    .unwrap();
-    waiting.apply(RunEvent::Answered);
-    store.save(&waiting).unwrap();
+    let answered = RunSupervisor::new(store.clone())
+        .answer(question_record.id, "Blue")
+        .unwrap();
+    assert_eq!(answered.state, RunState::Running);
+    assert_eq!(answered.session_id, waiting.session_id);
+    assert_eq!(answered.capsule.worktree, waiting.capsule.worktree);
     run.await.unwrap().unwrap();
     assert_eq!(
         store.load(question_record.id).unwrap().state,

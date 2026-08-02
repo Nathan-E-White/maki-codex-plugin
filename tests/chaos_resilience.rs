@@ -1,7 +1,9 @@
 use chrono::Utc;
 use maki_codex::{
+    ledger::RunLedger,
     model::{ExecutionCapsule, RunEvent, RunState},
     state::{RunRecord, RunStore},
+    supervisor::RunSupervisor,
     worker::run_detached,
 };
 use std::{
@@ -118,6 +120,13 @@ async fn host_loss_stops_credit_work_and_resume_recovers() {
         .unwrap();
     let mut paused = store.load(record.id).unwrap();
     assert_eq!(paused.state, RunState::PausedHostLost);
+    assert!(
+        RunLedger::new(store.run_dir(record.id).join("events.ndjson"))
+            .read_all()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == RunEvent::LeaseExpired)
+    );
 
     let resumed = fake(
         &state.path().join("resumed"),
@@ -125,6 +134,9 @@ async fn host_loss_stops_credit_work_and_resume_recovers() {
     );
     paused.apply(RunEvent::Resumed);
     store.save(&paused).unwrap();
+    RunSupervisor::new(store.clone())
+        .renew_lease(record.id, Utc::now())
+        .unwrap();
     unsafe {
         std::env::set_var("MAKI_CODEX_MAKI_BIN", resumed);
         std::env::remove_var("MAKI_CODEX_LEASE_SECONDS");

@@ -10,7 +10,8 @@ use crate::{
         validate_child_network_authority, validate_delegation,
     },
     model::{CapabilitySet, ExecutionCapsule, RunEvent, RunState},
-    state::{RunRecord, RunStore},
+    state::RunStore,
+    supervisor::RunSupervisor,
 };
 use chrono::Utc;
 use fs2::FileExt;
@@ -29,7 +30,6 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    fs::OpenOptions,
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -99,39 +99,8 @@ impl MakiServer {
         Ok(child.id())
     }
 
-    fn start_lock(
-        &self,
-        project: &str,
-        exclude_run: Option<Uuid>,
-    ) -> anyhow::Result<std::fs::File> {
-        std::fs::create_dir_all(&self.state_root)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.state_root.join("start.lock"))?;
-        lock.lock_exclusive()?;
-        let active = self
-            .runs
-            .list()?
-            .into_iter()
-            .filter(|run| Some(run.id) != exclude_run)
-            .filter(|run| {
-                matches!(
-                    run.state,
-                    RunState::Starting | RunState::Running | RunState::NeedsInput
-                )
-            })
-            .collect::<Vec<_>>();
-        anyhow::ensure!(active.len() < 2, "global active run limit reached");
-        anyhow::ensure!(
-            !active
-                .iter()
-                .any(|run| run.capsule.canonical_project_path == project),
-            "project already has an active run"
-        );
-        Ok(lock)
+    fn supervisor(&self) -> RunSupervisor {
+        RunSupervisor::new(self.runs.clone())
     }
 
     fn verify_ready(
@@ -492,15 +461,10 @@ impl MakiServer {
             .ok_or_else(|| Self::fail("matching project enrollment is missing"))?;
         self.verify_ready(&capsule, &profile, true)
             .map_err(Self::fail)?;
-        let lock = self
-            .start_lock(&capsule.canonical_project_path, None)
+        let record = self
+            .supervisor()
+            .start(capsule, |run_id| self.spawn_worker(run_id))
             .map_err(Self::fail)?;
-        let mut record = RunRecord::new(capsule);
-        record.apply(RunEvent::StartRequested);
-        self.runs.create(&record).map_err(Self::fail)?;
-        record.worker_pid = Some(self.spawn_worker(record.id).map_err(Self::fail)?);
-        self.runs.save(&record).map_err(Self::fail)?;
-        FileExt::unlock(&lock).map_err(Self::fail)?;
         self.output(record)
     }
 
@@ -553,8 +517,9 @@ impl MakiServer {
             std::time::Instant::now() + std::time::Duration::from_secs(input.wait_seconds.min(60));
         loop {
             let record = self.runs.load(input.run_id).map_err(Self::fail)?;
-            let lease = self.runs.run_dir(input.run_id).join("lease");
-            std::fs::write(lease, Utc::now().to_rfc3339()).map_err(Self::fail)?;
+            self.supervisor()
+                .renew_lease(input.run_id, Utc::now())
+                .map_err(Self::fail)?;
             if matches!(
                 record.state,
                 RunState::NeedsInput
@@ -585,29 +550,10 @@ impl MakiServer {
         &self,
         Parameters(input): Parameters<AnswerParams>,
     ) -> Result<Json<DashboardOutput>, McpError> {
-        let lock = self.runs.lock_run(input.run_id).map_err(Self::fail)?;
-        let mut record = self.runs.load(input.run_id).map_err(Self::fail)?;
-        if record.state != RunState::NeedsInput {
-            return Err(Self::fail("run is not waiting for input"));
-        }
-        if record
-            .attention
-            .as_deref()
-            .is_some_and(|attention| attention.contains("resume capsule"))
-            || input.answer.contains("approve new permission")
-        {
-            return Err(Self::fail(
-                "permission expansion requires a new resume capsule",
-            ));
-        }
-        std::fs::write(
-            self.runs.run_dir(input.run_id).join("answer.json"),
-            serde_json::to_vec(&json!({"answer": input.answer})).map_err(Self::fail)?,
-        )
-        .map_err(Self::fail)?;
-        record.apply(RunEvent::Answered);
-        self.runs.save(&record).map_err(Self::fail)?;
-        FileExt::unlock(&lock).map_err(Self::fail)?;
+        let record = self
+            .supervisor()
+            .answer(input.run_id, &input.answer)
+            .map_err(Self::fail)?;
         self.output(record)
     }
 
@@ -676,10 +622,7 @@ impl MakiServer {
         let capsule = CapsuleCodec::new(self.key)
             .open(&input.sealed_token, Utc::now(), &mut replay)
             .map_err(Self::fail)?;
-        let lock = self
-            .start_lock(&capsule.canonical_project_path, Some(capsule.request_id))
-            .map_err(Self::fail)?;
-        let mut record = self.runs.load(capsule.request_id).map_err(Self::fail)?;
+        let record = self.runs.load(capsule.request_id).map_err(Self::fail)?;
         if !matches!(
             record.state,
             RunState::PausedHostLost | RunState::PausedBudget | RunState::NeedsInput
@@ -699,12 +642,10 @@ impl MakiServer {
             .ok_or_else(|| Self::fail("matching project enrollment is missing"))?;
         self.verify_ready(&capsule, &profile, false)
             .map_err(Self::fail)?;
-        record.capsule = capsule;
-        record.apply(RunEvent::Resumed);
-        self.runs.save(&record).map_err(Self::fail)?;
-        record.worker_pid = Some(self.spawn_worker(record.id).map_err(Self::fail)?);
-        self.runs.save(&record).map_err(Self::fail)?;
-        FileExt::unlock(&lock).map_err(Self::fail)?;
+        let record = self
+            .supervisor()
+            .resume(record, capsule, |run_id| self.spawn_worker(run_id))
+            .map_err(Self::fail)?;
         self.output(record)
     }
 
