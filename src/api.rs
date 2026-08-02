@@ -257,24 +257,21 @@ pub struct ResumePlanParams {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for MakiServer {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            capabilities: ServerCapabilities::builder()
+        ServerInfo::new(
+            ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
                 .build(),
-            server_info: Implementation {
-                name: "maki-codex".into(),
-                title: Some("Maki Codex Delegation Harness".into()),
-                version: env!("CARGO_PKG_VERSION").into(),
-                description: Some("Guarded local delegation to packaged Maki".into()),
-                icons: None,
-                website_url: Some("https://github.com/tontinton/maki".into()),
-            },
-            instructions: Some(
-                "Guarded, capsule-bound delegation to packaged Maki over local STDIO only.".into(),
-            ),
-            ..Default::default()
-        }
+        )
+        .with_server_info(
+            Implementation::new("maki-codex", env!("CARGO_PKG_VERSION"))
+                .with_title("Maki Codex Delegation Harness")
+                .with_description("Guarded local delegation to packaged Maki")
+                .with_website_url("https://github.com/tontinton/maki"),
+        )
+        .with_instructions(
+            "Guarded, capsule-bound delegation to packaged Maki over local STDIO only.",
+        )
     }
 
     async fn list_resources(
@@ -299,8 +296,8 @@ impl ServerHandler for MakiServer {
         if request.uri != DASHBOARD_URI {
             return Err(McpError::invalid_params("unknown resource", None));
         }
-        Ok(ReadResourceResult {
-            contents: vec![ResourceContents::TextResourceContents {
+        Ok(ReadResourceResult::new(vec![
+            ResourceContents::TextResourceContents {
                 uri: DASHBOARD_URI.into(),
                 mime_type: Some("text/html;profile=mcp-app".into()),
                 text: include_str!("../ui/run-console.html").replace(
@@ -309,8 +306,8 @@ impl ServerHandler for MakiServer {
                         .map_err(|error| McpError::internal_error(error.to_string(), None))?,
                 ),
                 meta: None,
-            }],
-        })
+            },
+        ]))
     }
 }
 
@@ -332,6 +329,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<ProjectParams>(),
         description = "Create a read-only, sealed plan for external project enrollment.",
         annotations(
             read_only_hint = true,
@@ -388,6 +386,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<TokenParams>(),
         description = "Execute an exact sealed project enrollment plan outside the target repository.",
         annotations(
             read_only_hint = false,
@@ -408,6 +407,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<CapsuleParams>(),
         description = "Validate and seal an immutable delegation capsule without starting work.",
         annotations(
             read_only_hint = true,
@@ -433,6 +433,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<TokenParams>(),
         description = "Consume a sealed delegation capsule once and start an isolated detached worker.",
         annotations(
             read_only_hint = false,
@@ -484,6 +485,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<RunParams>(),
         description = "Read one delegation run and its current attention state.",
         annotations(
             read_only_hint = true,
@@ -501,6 +503,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<WaitParams>(),
         description = "Renew the local host lease and wait for attention or terminal state without invoking a model.",
         annotations(
             read_only_hint = true,
@@ -538,6 +541,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<AnswerParams>(),
         description = "Answer an existing bounded Maki question; cannot approve authority outside the capsule.",
         annotations(
             read_only_hint = false,
@@ -559,6 +563,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<ResumePlanParams>(),
         description = "Read a paused run and describe the exact authority needed for a resume capsule.",
         annotations(
             read_only_hint = true,
@@ -605,6 +610,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<TokenParams>(),
         description = "Consume a new sealed capsule and resume the same persisted Maki session.",
         annotations(
             read_only_hint = false,
@@ -651,6 +657,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<RunParams>(),
         description = "Cancel a run directly because cancellation only reduces authority.",
         annotations(
             read_only_hint = false,
@@ -675,6 +682,7 @@ impl MakiServer {
 
     #[tool(
         meta = Self::dashboard_meta(),
+        input_schema = rmcp::handler::server::common::schema_for_type::<RunParams>(),
         description = "Return the deterministic evidence and draft-PR handoff for a terminal run.",
         annotations(
             read_only_hint = true,
